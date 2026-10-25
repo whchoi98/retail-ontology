@@ -71,14 +71,14 @@ const OBJECT_GROUPS: { title: string; types: ObjectType[] }[] = [
     types: [
       { href: '/objects/product',      label_en: 'Product',      label_ko: '상품 (250)',          color: '#60a5fa', icon: Package },
       { href: '/objects/brand',        label_en: 'Brand',        label_ko: '브랜드 (60)',         color: '#f472b6', icon: Tag },
-      { href: '/objects/manufacturer', label_en: 'Manufacturer', label_ko: '제조사 (30)',         color: '#94a3b8', icon: Building2 },
+      { href: '/objects/manufacturer', label_en: 'Manufacturer', label_ko: '제조사 (30)',         color: '#e879f9', icon: Building2 },
       { href: '/objects/category',     label_en: 'Category',     label_ko: '카테고리',            color: '#94a3b8', icon: Layers },
     ],
   },
   {
     title: '라이프스타일',
     types: [
-      { href: '/objects/persona',    label_en: 'Persona',    label_ko: '페르소나 (40)',  color: '#fb923c', icon: Users },
+      { href: '/objects/persona',    label_en: 'Persona',    label_ko: '페르소나 (45)',  color: '#fb923c', icon: Users },
       { href: '/objects/concern',    label_en: 'Concern',    label_ko: '관심사/효능',    color: '#fbbf24', icon: HeartPulse },
       { href: '/objects/trend',      label_en: 'Trend',      label_ko: '트렌드',         color: '#a78bfa', icon: TrendingUp },
       { href: '/objects/ingredient', label_en: 'Ingredient', label_ko: '성분',           color: '#34d399', icon: FlaskConical },
@@ -87,14 +87,14 @@ const OBJECT_GROUPS: { title: string; types: ObjectType[] }[] = [
   {
     title: '리뷰 / 채널',
     types: [
-      { href: '/objects/review',  label_en: 'Review',  label_ko: '리뷰 (2,480)', color: '#facc15', icon: MessageCircle },
+      { href: '/objects/review',  label_en: 'Review',  label_ko: '리뷰 (2,480)', color: '#fb7185', icon: MessageCircle },
       { href: '/objects/channel', label_en: 'Channel', label_ko: '채널 (4)',     color: '#22d3ee', icon: Store },
     ],
   },
   {
     title: '물류 / 이벤트',
     types: [
-      { href: '/objects/region',    label_en: 'Region',    label_ko: '지역 (17)',     color: '#0ea5e9', icon: MapPin },
+      { href: '/objects/region',    label_en: 'Region',    label_ko: '지역 (51)',     color: '#0ea5e9', icon: MapPin },
       { href: '/objects/warehouse', label_en: 'Warehouse', label_ko: '물류센터 (30)', color: '#14b8a6', icon: Boxes },
       { href: '/objects/carrier',   label_en: 'Carrier',   label_ko: '운송사 (7)',    color: '#06b6d4', icon: Truck },
       { href: '/objects/event',     label_en: 'Event',     label_ko: '이벤트 (12)',   color: '#ec4899', icon: CalendarClock },

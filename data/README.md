@@ -45,19 +45,19 @@ Output lands in `data/output/` as JSON / NDJSON.
 aws configure                                           # or AWS_PROFILE / IAM role
 aws sts get-caller-identity                             # confirm
 aws bedrock list-inference-profiles --region ap-northeast-2 \
-  --query 'inferenceProfileSummaries[?contains(inferenceProfileName, `claude-sonnet-4-6`)]'
+  --query 'inferenceProfileSummaries[?contains(inferenceProfileName, `claude-sonnet-5-5`)]'
 ```
 
-The default model is `global.anthropic.claude-sonnet-4-6` (cross-region inference profile, falls through APAC + global regions). Override:
+The default model is `global.anthropic.claude-sonnet-5-5` (cross-region inference profile, falls through APAC + global regions). Override:
 
 ```bash
-export BEDROCK_MODEL_ID=global.anthropic.claude-sonnet-4-6
+export BEDROCK_MODEL_ID=global.anthropic.claude-sonnet-5-5
 export AWS_REGION=ap-northeast-2
 ```
 
 ## Cost estimate
 
-At Sonnet 4.6 pricing (input $3 / output $15 per M tokens, Apr 2026):
+Computed at Sonnet 4.6 pricing (input $3 / output $15 per M tokens, Apr 2026) — re-baseline against current Bedrock pricing for Sonnet 5.5:
 
 | Stage | Calls | In tokens | Out tokens | Cost (USD) |
 |---|---:|---:|---:|---:|

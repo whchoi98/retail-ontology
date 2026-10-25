@@ -158,11 +158,11 @@ Fargate 모드, 2개 서비스 호스팅.
 
 | 모델 | 용도 | 호출 위치 |
 |---|---|---|
-| **Sonnet 4.6** (`global.anthropic.claude-sonnet-4-6`) | 채팅(B), 인사이트(C)의 Korean answer 생성 + 도구 호출 | `api/services/agent.py` |
+| **Sonnet 5.5** (`global.anthropic.claude-sonnet-5-5`) | 채팅(B), 인사이트(C)의 Korean answer 생성 + 도구 호출 | `api/services/agent.py` |
 | **Cohere `embed-v4`** (1024d, `global.cohere.embed-v4:0`) | 쿼리 + 문서 임베딩 (KNN feeder) | `api/services/search.py` |
 | **Cohere `rerank-v3`** (cross-region inference profile) | RRF 후 top-K 재정렬 | `api/services/search.py` (실패 시 RRF 순서 유지하며 fallback) |
 
-> Sonnet 4.6은 **never Haiku-Lite** ([CLAUDE.md](../CLAUDE.md) 규칙). 채팅·인사이트 모두 동일 모델 — analytical voice quality 일관성 유지.
+> Sonnet 5.5은 **never Haiku-Lite** ([CLAUDE.md](../CLAUDE.md) 규칙). 채팅·인사이트 모두 동일 모델 — analytical voice quality 일관성 유지.
 
 ### Bedrock Knowledge Base (`<knowledge-base-id>`)
 

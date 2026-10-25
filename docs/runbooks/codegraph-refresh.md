@@ -4,7 +4,7 @@
 
 **Pre-conditions**:
 - `graphify` CLI installed locally (`pip install graphifyy`, see `https://pypi.org/project/graphifyy/`).
-- AWS Bedrock access (EC2 IAM role suffices on this instance — Bedrock Sonnet 4.6 region default `ap-northeast-2`).
+- AWS Bedrock access (EC2 IAM role suffices on this instance — Bedrock Sonnet 5.5 region default `ap-northeast-2`).
 - `boto3` available in the active Python env.
 
 ---

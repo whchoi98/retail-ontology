@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -122,6 +123,19 @@ def _flatten_props(d: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _norm_ingredient_id(iid: str) -> str:
+    """Canonical `inci:` IDs are the hyphen slugs of data/public/inci.py::_slug.
+
+    LLM-generated products/concerns mix `inci:salicylic_acid` with
+    `inci:salicylic-acid` (and stray capitals), which split one ingredient
+    into two nodes — a product carrying the underscore form then slipped past
+    a concern's AVOIDS_INGREDIENT rule written with the hyphen form.
+    """
+    if iid.startswith("inci:"):
+        return "inci:" + iid[len("inci:"):].strip().lower().replace("_", "-").replace(" ", "-")
+    return iid
+
+
 def load_neptune() -> Dict[str, int]:
     counts: Dict[str, int] = {}
 
@@ -160,14 +174,14 @@ def load_neptune() -> Dict[str, int]:
                 "MATCH (c:Concern {concern_id: $cid}) "
                 "MERGE (i:Ingredient {ingredient_id: $iid}) "
                 "MERGE (c)-[:PREFERS_INGREDIENT]->(i)",
-                {"cid": c["concern_id"], "iid": iid},
+                {"cid": c["concern_id"], "iid": _norm_ingredient_id(iid)},
             )
         for iid in avoid:
             neptune_cypher(
                 "MATCH (c:Concern {concern_id: $cid}) "
                 "MERGE (i:Ingredient {ingredient_id: $iid}) "
                 "MERGE (c)-[:AVOIDS_INGREDIENT]->(i)",
-                {"cid": c["concern_id"], "iid": iid},
+                {"cid": c["concern_id"], "iid": _norm_ingredient_id(iid)},
             )
     counts["concerns"] = len(items)
 
@@ -185,7 +199,7 @@ def load_neptune() -> Dict[str, int]:
                 "MATCH (tr:Trend {trend_id: $tid}) "
                 "MERGE (i:Ingredient {ingredient_id: $iid}) "
                 "MERGE (tr)-[:INVOLVES]->(i)",
-                {"tid": t["trend_id"], "iid": iid},
+                {"tid": t["trend_id"], "iid": _norm_ingredient_id(iid)},
             )
         for cc in cats:
             neptune_cypher(
@@ -241,7 +255,7 @@ def load_neptune() -> Dict[str, int]:
                 "MATCH (p:Product {sku_id: $sid}) "
                 "MERGE (i:Ingredient {ingredient_id: $iid}) "
                 "MERGE (p)-[:HAS_INGREDIENT]->(i)",
-                {"sid": prod["sku_id"], "iid": ing["ingredient_id"]},
+                {"sid": prod["sku_id"], "iid": _norm_ingredient_id(ing["ingredient_id"])},
             )
         for cid in target:
             neptune_cypher(
@@ -272,19 +286,24 @@ def load_neptune() -> Dict[str, int]:
     # Without these MERGE rows the per_* MATCH in the member loader silently
     # creates 0 MATCHES_PERSONA edges → all persona-filter queries return 0.
     # Idempotent: existing psn_* nodes are untouched.
+    # Each spine persona also gets the HAS_CONCERN edge its name implies, so
+    # /persona-match (which scores through HAS_CONCERN) isn't empty for the
+    # hero personas. Concern IDs per data/output/concerns.json names.
     _SPINE_PERSONAS = [
-        ("per_pregnant",       "임산부"),
-        ("per_kid_4yo_mom",    "4세 아이 엄마"),
-        ("per_camper",         "캠퍼"),
-        ("per_sensitive_skin", "민감성 피부"),
-        ("per_gluten_allergy", "글루텐 알레르기"),
+        ("per_pregnant",       "임산부",         "con_16"),  # 임산부친화
+        ("per_kid_4yo_mom",    "4세 아이 엄마",  "con_17"),  # 영유아친화
+        ("per_camper",         "캠퍼",           "con_21"),  # 캠핑야외
+        ("per_sensitive_skin", "민감성 피부",    "con_01"),  # 민감성
+        ("per_gluten_allergy", "글루텐 알레르기", "con_12"),  # 글루텐알레르기
     ]
-    for pid, label in _SPINE_PERSONAS:
+    for pid, label, cid in _SPINE_PERSONAS:
         neptune_cypher(
             "MERGE (p:Persona {persona_id: $id}) "
             "SET p.label_ko = coalesce(p.label_ko, $lk), "
-            "    p.is_spine = true",
-            {"id": pid, "lk": label},
+            "    p.is_spine = true "
+            "WITH p MATCH (c:Concern {concern_id: $cid}) "
+            "MERGE (p)-[:HAS_CONCERN]->(c)",
+            {"id": pid, "lk": label, "cid": cid},
         )
 
     # narrative(psn_*) → spine(per_*) bridge via label keyword matching.
@@ -292,13 +311,18 @@ def load_neptune() -> Dict[str, int]:
     # should still work in scenarios that route through MATCHES_PERSONA on
     # the spine. The DERIVED_FROM edge lets the routers OR-traverse to the
     # spine-linked Members. Idempotent.
+    # Plain substrings matched too much: "아이" hit "아이돌", and "4세" hit
+    # 24세/34세/44세/54세 (5 of 7 kid-mom bridges were false). The age is
+    # matched as a standalone token instead, and "등산" bridges the hikers
+    # that carry the 캠핑야외 concern.
     _SPINE_KEYWORDS = {
         "per_pregnant":       ["임산부", "임신"],
-        "per_kid_4yo_mom":    ["엄마", "4세", "유아", "아이", "워킹맘"],
-        "per_camper":         ["캠퍼", "캠핑", "아웃도어"],
+        "per_kid_4yo_mom":    ["엄마", "유아", "육아", "자녀", "워킹맘"],
+        "per_camper":         ["캠퍼", "캠핑", "아웃도어", "등산"],
         "per_sensitive_skin": ["민감성", "트러블"],
         "per_gluten_allergy": ["글루텐", "셀리악", "알레르기"],
     }
+    _SPINE_PATTERNS = {"per_kid_4yo_mom": re.compile(r"(?<!\d)4세")}
     narratives = neptune_cypher(
         "MATCH (p:Persona) WHERE p.persona_id STARTS WITH 'psn_' "
         "RETURN p.persona_id AS pid, p.label_ko AS label"
@@ -311,11 +335,12 @@ def load_neptune() -> Dict[str, int]:
             continue
         matched: List[str] = []
         for spine_id, keywords in _SPINE_KEYWORDS.items():
-            if any(kw in label for kw in keywords):
+            pattern = _SPINE_PATTERNS.get(spine_id)
+            if any(kw in label for kw in keywords) or (pattern and pattern.search(label)):
                 matched.append(spine_id)
         if not matched:
-            # Fallback — link to per_pregnant only if no keyword hit, so
-            # at least one DERIVED_FROM edge exists. Better: future curation.
+            # Unbridged narratives stay out of the segment picker
+            # (/api/personas?segment_eligible=true).
             continue
         for spine_id in matched:
             neptune_cypher(
@@ -458,6 +483,151 @@ def load_neptune() -> Dict[str, int]:
         )
     counts["external_spend"] = len(items)
 
+    counts.update(_load_logistics())
+    return counts
+
+
+def _load_logistics() -> Dict[str, int]:
+    """Logistics + channel layer (Scenario H map/KPIs, G channel prices, agent
+    inventory/route tools). Generated by data/synthetic/logistics.py.
+
+    Order: Region / Channel hydrate → Carrier → Warehouse (+LOCATED_IN,
+    OPERATES, FULFILLED_BY) → Route (+FROM, TO, CARRIED_BY) → Shipment (+VIA,
+    CARRIED_BY, CONTAINS) → Event (+AFFECTS_REGION, AFFECTS_CATEGORY) →
+    Inventory (+HELD_AT, OF_SKU) → derived Product-[:AVAILABLE_IN]->Channel.
+    Every statement is a MERGE, so re-running is idempotent and additive.
+    """
+    counts: Dict[str, int] = {}
+
+    # Region / Channel nodes already exist as key-only stubs (Member LIVES_IN,
+    # PREFERS_CHANNEL); fill in their properties.
+    items = load_jsonish(OUTPUT_DIR / "regions.json")
+    for r in items:
+        neptune_cypher(
+            "MERGE (n:Region {region_code: $id}) SET n += $p",
+            {"id": r["region_code"], "p": _flatten_props({k: v for k, v in r.items() if k != "region_code"})},
+        )
+    counts["regions"] = len(items)
+
+    items = load_jsonish(OUTPUT_DIR / "channels.json")
+    for c in items:
+        neptune_cypher(
+            "MERGE (n:Channel {channel_id: $id}) SET n += $p",
+            {"id": c["channel_id"], "p": _flatten_props({k: v for k, v in c.items() if k != "channel_id"})},
+        )
+    counts["channels"] = len(items)
+
+    items = load_jsonish(OUTPUT_DIR / "carriers.json")
+    for c in items:
+        neptune_cypher(
+            "MERGE (n:Carrier {carrier_id: $id}) SET n += $p",
+            {"id": c["carrier_id"], "p": _flatten_props({k: v for k, v in c.items() if k != "carrier_id"})},
+        )
+    counts["carriers"] = len(items)
+
+    # `operator_mfr_id` holds a manufacturer *name* (e.g. "오뚜기"); resolve it
+    # to an OPERATES edge where a Manufacturer has that name_ko, and keep the
+    # raw name as `operator_name_ko` for platforms that aren't manufacturers.
+    mfr_by_name = {m.get("name_ko"): m["mfr_id"] for m in load_jsonish(OUTPUT_DIR / "manufacturers.json")}
+    items = load_jsonish(OUTPUT_DIR / "warehouses.json")
+    for w in items:
+        operator = w.get("operator_mfr_id")
+        props = {k: v for k, v in w.items() if k not in ("wh_id", "operator_mfr_id", "operator_channel_id")}
+        if operator:
+            props["operator_name_ko"] = operator
+        neptune_cypher(
+            "MERGE (w:Warehouse {wh_id: $id}) SET w += $p "
+            "WITH w MATCH (r:Region {region_code: $rc}) MERGE (w)-[:LOCATED_IN]->(r)",
+            {"id": w["wh_id"], "p": _flatten_props(props), "rc": w["region_code"]},
+        )
+        if operator in mfr_by_name:
+            neptune_cypher(
+                "MATCH (m:Manufacturer {mfr_id: $mid}), (w:Warehouse {wh_id: $id}) "
+                "MERGE (m)-[:OPERATES]->(w)",
+                {"mid": mfr_by_name[operator], "id": w["wh_id"]},
+            )
+        if w.get("operator_channel_id"):
+            neptune_cypher(
+                "MATCH (c:Channel {channel_id: $cid}), (w:Warehouse {wh_id: $id}) "
+                "MERGE (c)-[:FULFILLED_BY]->(w)",
+                {"cid": w["operator_channel_id"], "id": w["wh_id"]},
+            )
+    counts["warehouses"] = len(items)
+
+    # Route keeps from/to/carrier as properties too — the agent's
+    # shortest_path tool reads them without traversing.
+    items = load_jsonish(OUTPUT_DIR / "routes.json")
+    for r in items:
+        neptune_cypher(
+            "MERGE (r:Route {route_id: $id}) SET r += $p "
+            "WITH r MATCH (a:Warehouse {wh_id: $from_id}), (b:Warehouse {wh_id: $to_id}), "
+            "             (c:Carrier {carrier_id: $cid}) "
+            "MERGE (r)-[:FROM]->(a) MERGE (r)-[:TO]->(b) MERGE (r)-[:CARRIED_BY]->(c)",
+            {"id": r["route_id"], "p": _flatten_props({k: v for k, v in r.items() if k != "route_id"}),
+             "from_id": r["from_wh_id"], "to_id": r["to_wh_id"], "cid": r["carrier_id"]},
+        )
+    counts["routes"] = len(items)
+
+    items = load_jsonish(OUTPUT_DIR / "shipments.json")
+    for sh in items:
+        neptune_cypher(
+            "MERGE (s:Shipment {shipment_id: $id}) SET s += $p "
+            "WITH s MATCH (r:Route {route_id: $rid}), (c:Carrier {carrier_id: $cid}) "
+            "MERGE (s)-[:VIA]->(r) MERGE (s)-[:CARRIED_BY]->(c)",
+            {"id": sh["shipment_id"], "rid": sh["route_id"], "cid": sh["carrier_id"],
+             "p": _flatten_props({k: v for k, v in sh.items() if k not in ("shipment_id", "sku_ids")})},
+        )
+        for sku in sh.get("sku_ids") or []:
+            neptune_cypher(
+                "MATCH (s:Shipment {shipment_id: $id}), (p:Product {sku_id: $sku}) "
+                "MERGE (s)-[:CONTAINS]->(p)",
+                {"id": sh["shipment_id"], "sku": sku},
+            )
+    counts["shipments"] = len(items)
+
+    # Categories are MATCHed, not MERGEd: event brick codes outside the GS1
+    # mapping would otherwise create orphan Category stubs.
+    items = load_jsonish(OUTPUT_DIR / "events.json")
+    for e in items:
+        neptune_cypher(
+            "MERGE (e:Event {event_id: $id}) SET e += $p",
+            {"id": e["event_id"], "p": _flatten_props(
+                {k: v for k, v in e.items() if k not in ("event_id", "affected_brick_codes", "affected_region_codes")})},
+        )
+        for rc in e.get("affected_region_codes") or []:
+            neptune_cypher(
+                "MATCH (e:Event {event_id: $id}), (r:Region {region_code: $rc}) "
+                "MERGE (e)-[:AFFECTS_REGION]->(r)",
+                {"id": e["event_id"], "rc": rc},
+            )
+        for bc in e.get("affected_brick_codes") or []:
+            neptune_cypher(
+                "MATCH (e:Event {event_id: $id}), (c:Category {gs1_brick_code: $bc}) "
+                "MERGE (e)-[:AFFECTS_CATEGORY]->(c)",
+                {"id": e["event_id"], "bc": bc},
+            )
+    counts["events"] = len(items)
+
+    items = load_jsonish(OUTPUT_DIR / "inventory.json")
+    for i in items:
+        neptune_cypher(
+            "MERGE (i:Inventory {inv_id: $id}) SET i += $p "
+            "WITH i MATCH (w:Warehouse {wh_id: $wid}), (p:Product {sku_id: $sku}) "
+            "MERGE (i)-[:HELD_AT]->(w) MERGE (i)-[:OF_SKU]->(p)",
+            {"id": i["inv_id"], "wid": i["wh_id"], "sku": i["sku_id"],
+             "p": _flatten_props({k: v for k, v in i.items() if k != "inv_id"})},
+        )
+    counts["inventory"] = len(items)
+
+    # A product is sold in a channel when that channel's own RDC / last-mile
+    # centre stocks it. Derived from the graph rather than a hand-kept list.
+    rows = neptune_cypher(
+        "MATCH (c:Channel)-[:FULFILLED_BY]->(:Warehouse)<-[:HELD_AT]-(:Inventory)-[:OF_SKU]->(p:Product) "
+        "WITH DISTINCT c, p "
+        "MERGE (p)-[:AVAILABLE_IN]->(c) "
+        "RETURN count(*) AS n"
+    )
+    counts["available_in_edges"] = int((rows[0].get("n") if rows else 0) or 0)
     return counts
 
 

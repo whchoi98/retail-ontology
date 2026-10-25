@@ -35,7 +35,7 @@ router = APIRouter(tags=["ontology"])
 _CLASSES: List[Dict[str, Any]] = [
     {"label": "Product",      "ko": "상품",       "color": "#60a5fa", "domain": "core"},
     {"label": "Brand",        "ko": "브랜드",     "color": "#f472b6", "domain": "core"},
-    {"label": "Manufacturer", "ko": "제조사",     "color": "#94a3b8", "domain": "core"},
+    {"label": "Manufacturer", "ko": "제조사",     "color": "#e879f9", "domain": "core"},
     {"label": "Category",     "ko": "카테고리",   "color": "#94a3b8", "domain": "standards"},
     {"label": "Ingredient",   "ko": "성분",       "color": "#34d399", "domain": "standards"},
     {"label": "Nutrient",     "ko": "영양소",     "color": "#10b981", "domain": "standards"},
@@ -44,7 +44,7 @@ _CLASSES: List[Dict[str, Any]] = [
     {"label": "Persona",      "ko": "페르소나",   "color": "#fb923c", "domain": "lifestyle"},
     {"label": "Channel",      "ko": "채널",       "color": "#22d3ee", "domain": "retail"},
     {"label": "Promotion",    "ko": "프로모션",   "color": "#a3e635", "domain": "retail"},
-    {"label": "Review",       "ko": "리뷰",       "color": "#e879f9", "domain": "narrative"},
+    {"label": "Review",       "ko": "리뷰",       "color": "#fb7185", "domain": "narrative"},
     {"label": "Region",       "ko": "지역",       "color": "#0ea5e9", "domain": "logistics"},
     {"label": "Warehouse",    "ko": "물류센터",   "color": "#14b8a6", "domain": "logistics"},
     {"label": "Carrier",      "ko": "운송사",     "color": "#06b6d4", "domain": "logistics"},
@@ -59,7 +59,7 @@ _CLASSES: List[Dict[str, Any]] = [
     {"label": "Transaction",     "ko": "거래",       "color": "#38bdf8", "domain": "membership"},
     {"label": "Touchpoint",      "ko": "마케팅 접점","color": "#c084fc", "domain": "membership"},
     # Phase 2B external consumption layer (Scenario M / VIP)
-    {"label": "IndustryCategory","ko": "산업 카테고리","color": "#34d399", "domain": "external"},
+    {"label": "IndustryCategory","ko": "산업 카테고리","color": "#818cf8", "domain": "external"},
     # Persona spine/narrative bridge edges live as a self-loop on Persona
     # already covered by HAS_CONCERN. The DERIVED_FROM bridge edge is
     # captured in _RELATIONS below.
@@ -265,8 +265,10 @@ def _read_json_keys(path: str) -> set[str]:
 
 
 def _severity(missing: int, expected: int) -> str:
+    # Nothing to check is not a pass: an empty population usually means the
+    # filter or the loader is wrong, and "0 / 0 (100%)" hid exactly that.
     if expected == 0:
-        return "ok"
+        return "warn"
     ratio = missing / expected
     if ratio == 0:
         return "ok"
@@ -279,15 +281,17 @@ def _severity(missing: int, expected: int) -> str:
 def validation_report() -> ValidationResponse:
     checks: List[ValidationCheck] = []
 
-    # 1. INCI — every Ingredient with `standard=INCI` should appear in
+    # 1. INCI — every `inci:*` Ingredient should appear in
     #    inci-to-korean.csv. The CSV stores readable `inci_name` (e.g.
     #    "Tocopherol") but Neptune nodes store the slugified ID
     #    `inci:tocopherol` — we slugify the CSV side to match.
     inci_path = os.path.join(_MAPPINGS_DIR, "inci-to-korean.csv")
     inci_csv_names = _read_csv_keys(inci_path, "inci_name", "inci_id", "id")
     inci_keys = {f"inci:{_inci_slug(n)}" for n in inci_csv_names}
+    # Match on the ID prefix: the loader MERGEs Ingredient stubs with only
+    # `ingredient_id`, so a `standard` property filter matched nothing.
     rows = neptune.open_cypher(
-        "MATCH (n:Ingredient) WHERE n.standard = 'INCI' "
+        "MATCH (n:Ingredient) WHERE n.ingredient_id STARTS WITH 'inci:' "
         "RETURN n.ingredient_id AS id"
     )
     inci_ids = {str(r["id"]) for r in rows if r.get("id")}
@@ -299,7 +303,7 @@ def validation_report() -> ValidationResponse:
         covered=len(inci_ids & inci_keys),
         missing=inci_missing,
         severity=_severity(len(inci_ids - inci_keys), len(inci_ids)),
-        note="Ingredient(standard=INCI) 노드의 ingredient_id가 inci-to-korean.csv (slug 매칭)에 존재하는지",
+        note="inci:* Ingredient 노드의 ingredient_id가 inci-to-korean.csv (slug 매칭)에 존재하는지",
     ))
 
     # 2. FoodOn — every `foodon:NNNNNNN` Ingredient ID should appear in the
@@ -326,13 +330,13 @@ def validation_report() -> ValidationResponse:
     #    should map to a KFDA category path via gs1-gpc-to-kfda-food.csv.
     #    Beauty/personal-care brick codes are out of scope for the food
     #    CSV (they have a separate KFDA cosmetics adapter, not bundled
-    #    in this demo), so we filter the Neptune side to grocery/food.
+    #    in this demo), so we filter the Neptune side to grocery Products
+    #    (Category stubs carry no `domain`; Product does).
     gs1_path = os.path.join(_MAPPINGS_DIR, "gs1-gpc-to-kfda-food.csv")
     gs1_keys = _read_csv_keys(gs1_path, "gs1_brick_code", "brick_code")
     rows = neptune.open_cypher(
         "MATCH (p:Product)-[:IN_CATEGORY]->(c:Category) "
-        "WHERE c.gs1_brick_code IS NOT NULL "
-        "  AND (c.domain = 'grocery' OR c.domain = 'food') "
+        "WHERE c.gs1_brick_code IS NOT NULL AND p.domain = 'grocery' "
         "RETURN DISTINCT c.gs1_brick_code AS code"
     )
     gs1_codes = {str(r["code"]) for r in rows if r.get("code")}
@@ -349,23 +353,27 @@ def validation_report() -> ValidationResponse:
 
     # 4. Channel coverage — every Product should be reachable from at least
     #    one Channel via AVAILABLE_IN. This catches broken loader runs.
+    # Count isolated products separately — the sample list is capped at 30,
+    # so `total - len(sample)` overstated coverage (0/250 read as 220/250).
     rows = neptune.open_cypher(
         "MATCH (p:Product) "
         "OPTIONAL MATCH (p)-[:AVAILABLE_IN]->(c:Channel) "
         "WITH p, count(c) AS chans "
-        "WHERE chans = 0 "
-        "RETURN p.sku_id AS sku LIMIT 30"
-    )
-    isolated_skus = [str(r["sku"]) for r in rows if r.get("sku")]
-    total_rows = neptune.open_cypher("MATCH (p:Product) RETURN count(p) AS c")
-    total_products = int((total_rows[0].get("c") if total_rows else 0) or 0)
+        "WITH count(p) AS total, "
+        "     sum(CASE WHEN chans = 0 THEN 1 ELSE 0 END) AS isolated, "
+        "     collect(CASE WHEN chans = 0 THEN p.sku_id END) AS isolated_skus "
+        "RETURN total, isolated, isolated_skus"
+    ) or [{}]
+    total_products = int(rows[0].get("total") or 0)
+    isolated_n = int(rows[0].get("isolated") or 0)
+    isolated_skus = sorted(str(x) for x in (rows[0].get("isolated_skus") or []) if x)[:30]
     checks.append(ValidationCheck(
         name="Product → Channel 적재 커버리지",
         standard="LOADER",
         expected=total_products,
-        covered=total_products - len(isolated_skus),
+        covered=total_products - isolated_n,
         missing=isolated_skus,
-        severity=_severity(len(isolated_skus), total_products),
+        severity=_severity(isolated_n, total_products),
         note="모든 Product가 최소 1개 Channel과 AVAILABLE_IN 연결돼야 함 (지정 채널 누락 검출)",
     ))
 

@@ -12,7 +12,7 @@
 
 `ontology-retail` is a multi-tier AWS-native demo for a Korean Retail/CPG knowledge graph. A FastAPI backend on Fargate fronts Bedrock + AgentCore + Neptune + OpenSearch, while a Next.js 14 frontend on Fargate provides scenario-specific UIs. CloudFront with Lambda@Edge cookie auth wraps the entire surface and a Cognito user pool gates access.
 
-Thirteen wow scenarios (A–M) span semantic search, conversational agent with memory, MD insights, persona match, safety, substitution, price/availability comparison, logistics network, churn diagnosis, acquisition ROI, tier-up path, member-warehouse coverage map, and **VIP target builder with 5-axis wallet-share analysis**. The ontology covers five layers — commerce/lifestyle (Phase 1–2), logistics (Phase 5), membership/marketing (Phase 2A), member geography (Phase 2A-G), and **external consumption panel (Phase 2B)** — with two Korean choropleth views (`react-simple-maps` + d3-geo + KOSTAT 행정구역 GeoJSON) shared across H/I/K/L. A separate `/codegraph` meta page embeds the graphify-generated AST graph, with 159 communities labelled offline via Bedrock Sonnet 4.6 (4-field structured-JSON output: label, description, key_concepts, top_files).
+Thirteen wow scenarios (A–M) span semantic search, conversational agent with memory, MD insights, persona match, safety, substitution, price/availability comparison, logistics network, churn diagnosis, acquisition ROI, tier-up path, member-warehouse coverage map, and **VIP target builder with 5-axis wallet-share analysis**. The ontology covers five layers — commerce/lifestyle (Phase 1–2), logistics (Phase 5), membership/marketing (Phase 2A), member geography (Phase 2A-G), and **external consumption panel (Phase 2B)** — with two Korean choropleth views (`react-simple-maps` + d3-geo + KOSTAT 행정구역 GeoJSON) shared across H/I/K/L. A separate `/codegraph` meta page embeds the graphify-generated AST graph, with 159 communities labelled offline via Bedrock Sonnet 5.5 (4-field structured-JSON output: label, description, key_concepts, top_files).
 
 ## Components by Layer
 
@@ -61,12 +61,12 @@ Thirteen wow scenarios (A–M) span semantic search, conversational agent with m
 ### Code Knowledge Graph (`/codegraph` — meta)
 
 - **graphify static bundle** — `web/public/codegraph/{graph.html, graph.json, manifest.json, GRAPH_REPORT.md}`. AST-only extraction, no LLM at build time. Current snapshot: 1,751 nodes / 2,217 edges / 159 communities / 151 source files.
-- **Bedrock Sonnet 4.6 community labelling** — `scripts/label_codegraph_communities.py` produces `community_labels.json` + `community_meta.json` with 4-field structured JSON per community (label / description / key_concepts / top_files). graph.html is patched in-place to replace `community_name: "Community NNN"` with the semantic label (1,751 occurrences).
+- **Bedrock Sonnet 5.5 community labelling** — `scripts/label_codegraph_communities.py` produces `community_labels.json` + `community_meta.json` with 4-field structured JSON per community (label / description / key_concepts / top_files). graph.html is patched in-place to replace `community_name: "Community NNN"` with the semantic label (1,751 occurrences).
 - **One-shot refresh** — `scripts/refresh_codegraph.sh` chains graphify update → bundle copy → Bedrock label → graph.html in-place patch. Step 4 patches *both* `RAW_NODES[].community_name` (node detail tooltip) and `LEGEND[].label` (always-visible right-hand legend) so all surfaces show the semantic label, not the raw `Community <N>` ID. Runtime ~3 min including 159 Bedrock calls. See ADR-0010 + [ADR-0013](decisions/0013-codegraph-legend-label-patch.md).
 
 ### AI & Memory
 
-- **Bedrock Sonnet 4.6** — chat and insights (project decision: never Haiku Lite).
+- **Bedrock Sonnet 5.5** — chat and insights (project decision: never Haiku Lite).
 - **Bedrock Cohere embed-v4** — query and document embeddings.
 - **Bedrock Cohere rerank-v3** — cross-region inference profile, optional with RRF fallback.
 - **Bedrock Knowledge Base** (`<knowledge-base-id>`) — managed RAG retrieval over `raw-docs`.
@@ -117,7 +117,7 @@ Thirteen wow scenarios (A–M) span semantic search, conversational agent with m
        ▼             ▼              ▼             ▼
   ┌────────┐   ┌──────────┐   ┌────────────┐  ┌──────────┐
   │Neptune │   │OpenSearch│   │  Bedrock   │  │ Cognito  │
-  │ Cypher │   │BM25 + KNN│   │ Sonnet 4.6 │  │ User Pool│
+  │ Cypher │   │BM25 + KNN│   │ Sonnet 5.5 │  │ User Pool│
   └────────┘   └──────────┘   │ Embed/Rerank│ └──────────┘
                               │ Guardrails │
                               │ AgentCore  │
@@ -149,7 +149,7 @@ User → CloudFront (auth) → ALB → API → (Neptune + OpenSearch + Bedrock +
 - **CloudTrail via L1 CfnTrail** — CDK 2.150 L2 `cloudtrail.Trail` emits empty `EventSelectors`. Workaround documented in [ADR-0002](decisions/0002-cloudtrail-via-cfntrail-with-manual-bucket-policy.md).
 - **Cognito UserPoolClient CDK-only authoring** — `update-user-pool-client` has PUT semantics; drive every config change through `cdk deploy edge`. See [ADR-0004](decisions/0004-cognito-user-pool-client-cdk-driven.md).
 - **Root-path Cognito gate + explicit logout endpoint** — `PUBLIC_PATHS` does NOT include `/`; anonymous viewers are 302'd to Cognito immediately rather than racing the SPA shell. `/api/auth/logout` clears all three token cookies and bounces to the Cognito Hosted UI logout. See [ADR-0012](decisions/0012-lambda-edge-root-gate-and-logout.md).
-- **Sonnet 4.6 only** — chat and insights both use Sonnet 4.6 (env `BEDROCK_CHAT_MODEL_ID`). Haiku Lite was tested and rejected for analytical voice quality.
+- **Sonnet 5.5 only** — chat and insights both use Sonnet 5.5 (env `BEDROCK_CHAT_MODEL_ID`). Haiku Lite was tested and rejected for analytical voice quality.
 
 ## Operations
 
@@ -167,7 +167,7 @@ User → CloudFront (auth) → ALB → API → (Neptune + OpenSearch + Bedrock +
 
 `ontology-retail`은 한국 리테일/CPG 지식그래프를 위한 다층 AWS-네이티브 데모입니다. Fargate의 FastAPI 백엔드가 Bedrock + AgentCore + Neptune + OpenSearch를 앞단에서 묶고, Fargate의 Next.js 14 프런트엔드가 시나리오별 UI를 제공합니다. CloudFront + Lambda@Edge 쿠키 인증이 전체 표면을 감싸고 Cognito 사용자 풀이 접근을 통제합니다.
 
-13개 wow 시나리오(A–M)는 의미 검색, 메모리 기반 대화형 에이전트, MD 인사이트, 페르소나 매칭, 안전성, 대체재, 가격·가용성, 물류 네트워크, 이탈 위험 진단, 확보 채널 ROI, 등급 상승 경로, 회원-거점 커버리지, **외부 소비 패널 × wallet-share 5축 VIP 타깃 빌더**에 걸쳐 있습니다. 온톨로지는 5개 계층(상거래/라이프스타일 Phase 1–2, 물류 Phase 5, 멤버쉽/마케팅 Phase 2A, 회원 지리 Phase 2A-G, **외부 소비 Phase 2B**)으로 구성되며, H/I/K/L 시나리오가 동일한 KOSTAT 17 시도 choropleth 지도를 공유합니다. 별도 `/codegraph` 메타 페이지는 graphify가 생성한 AST 그래프를 임베드하며, 159개 커뮤니티가 Bedrock Sonnet 4.6의 4-필드 JSON 출력(라벨·설명·핵심 개념·대표 파일)으로 오프라인 라벨링됩니다.
+13개 wow 시나리오(A–M)는 의미 검색, 메모리 기반 대화형 에이전트, MD 인사이트, 페르소나 매칭, 안전성, 대체재, 가격·가용성, 물류 네트워크, 이탈 위험 진단, 확보 채널 ROI, 등급 상승 경로, 회원-거점 커버리지, **외부 소비 패널 × wallet-share 5축 VIP 타깃 빌더**에 걸쳐 있습니다. 온톨로지는 5개 계층(상거래/라이프스타일 Phase 1–2, 물류 Phase 5, 멤버쉽/마케팅 Phase 2A, 회원 지리 Phase 2A-G, **외부 소비 Phase 2B**)으로 구성되며, H/I/K/L 시나리오가 동일한 KOSTAT 17 시도 choropleth 지도를 공유합니다. 별도 `/codegraph` 메타 페이지는 graphify가 생성한 AST 그래프를 임베드하며, 159개 커뮤니티가 Bedrock Sonnet 5.5의 4-필드 JSON 출력(라벨·설명·핵심 개념·대표 파일)으로 오프라인 라벨링됩니다.
 
 ## 계층별 컴포넌트
 
@@ -216,12 +216,12 @@ User → CloudFront (auth) → ALB → API → (Neptune + OpenSearch + Bedrock +
 ### 코드 지식 그래프 (`/codegraph` — 메타)
 
 - **graphify 정적 번들** — `web/public/codegraph/{graph.html, graph.json, manifest.json, GRAPH_REPORT.md}`. AST 전용 추출, 빌드 시 LLM 호출 0. 현재 스냅샷: 1,751 노드 / 2,217 엣지 / 159 커뮤니티 / 151 파일.
-- **Bedrock Sonnet 4.6 커뮤니티 라벨링** — `scripts/label_codegraph_communities.py` 가 4-필드 JSON (label / description / key_concepts / top_files) 을 생성하여 `community_labels.json` + `community_meta.json` 작성. graph.html 의 `community_name: "Community NNN"` 1,751건을 in-place 패치하여 의미 라벨로 교체.
+- **Bedrock Sonnet 5.5 커뮤니티 라벨링** — `scripts/label_codegraph_communities.py` 가 4-필드 JSON (label / description / key_concepts / top_files) 을 생성하여 `community_labels.json` + `community_meta.json` 작성. graph.html 의 `community_name: "Community NNN"` 1,751건을 in-place 패치하여 의미 라벨로 교체.
 - **One-shot 갱신** — `scripts/refresh_codegraph.sh` 가 graphify update → bundle copy → Bedrock label → graph.html 패치 4단계를 ~3분에 자동 실행. 4단계는 `RAW_NODES[].community_name`(노드 툴팁)과 `LEGEND[].label`(우측 항상-노출 범례) **둘 다** 패치 — 한쪽만 패치하면 표면 간 불일치가 생깁니다. ADR-0010 + [ADR-0013](decisions/0013-codegraph-legend-label-patch.md) 참조.
 
 ### AI & Memory
 
-- **Bedrock Sonnet 4.6** — 채팅·인사이트 (프로젝트 결정: Haiku Lite 사용 안 함).
+- **Bedrock Sonnet 5.5** — 채팅·인사이트 (프로젝트 결정: Haiku Lite 사용 안 함).
 - **Bedrock Cohere embed-v4** — 쿼리·문서 임베딩.
 - **Bedrock Cohere rerank-v3** — cross-region inference profile, 실패 시 RRF 순위로 fallback.
 - **Bedrock Knowledge Base** (`<knowledge-base-id>`) — `raw-docs` 위 매니지드 RAG 검색.
@@ -272,7 +272,7 @@ User → CloudFront (auth) → ALB → API → (Neptune + OpenSearch + Bedrock +
        ▼             ▼              ▼             ▼
   ┌────────┐   ┌──────────┐   ┌────────────┐  ┌──────────┐
   │Neptune │   │OpenSearch│   │  Bedrock   │  │ Cognito  │
-  │ Cypher │   │BM25 + KNN│   │ Sonnet 4.6 │  │User Pool │
+  │ Cypher │   │BM25 + KNN│   │ Sonnet 5.5 │  │User Pool │
   └────────┘   └──────────┘   │Embed/Rerank│  └──────────┘
                               │ Guardrails │
                               │ AgentCore  │
@@ -301,7 +301,7 @@ User → CloudFront (auth) → ALB → API → (Neptune + OpenSearch + Bedrock +
 - **SHA-pinned 태스크 정의** — `:latest` mutability가 ECS 배포에서 문제를 일으키므로 새 태스크 정의 revision마다 SHA 태그를 명시 — 결정적 롤아웃.
 - **하드코딩된 Cognito ID를 가진 Lambda@Edge inline 코드** — Lambda@Edge는 SSM/Secrets에 접근할 수 없어 사용자 풀/클라이언트 ID를 synth 시점에 baked in. CDK가 `UserPoolId` / `UserPoolClientId` / `UserPoolDomain`을 drift 감지용으로 출력합니다 (ADR-0003 참조).
 - **AgentCore Memory CDK gotchas** — AwsCustomResource v3 explicit form + fromStatements + underscore-only names 사용 (`agentcore_gotchas.md`에 기록).
-- **Sonnet 4.6만 사용** — 채팅·인사이트 모두 Sonnet 4.6 (env `BEDROCK_CHAT_MODEL_ID`). Haiku Lite는 분석 어조 품질 문제로 기각.
+- **Sonnet 5.5만 사용** — 채팅·인사이트 모두 Sonnet 5.5 (env `BEDROCK_CHAT_MODEL_ID`). Haiku Lite는 분석 어조 품질 문제로 기각.
 - **루트 경로 Cognito 게이트 + 명시적 logout 엔드포인트** — `PUBLIC_PATHS`에 `/`가 포함되지 않아 미인증 viewer는 SPA 셸을 받지 않고 즉시 Cognito 302를 받습니다. `/api/auth/logout`이 3종 토큰 쿠키를 모두 지우고 Cognito Hosted UI 로그아웃으로 바운스. [ADR-0012](decisions/0012-lambda-edge-root-gate-and-logout.md) 참조.
 
 > `docs/decisions/`에 ADR-0001 ~ 0013까지 13개의 결정이 Context/Decision/Alternatives/Consequences 형식으로 정리되어 있습니다 — Bedrock·AgentCore·CloudTrail·Lambda@Edge·Cognito·페르소나 spine·멤버십·VIP·codegraph·사이드바 로고 등 영역별로 묶여 있습니다.

@@ -13,6 +13,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — CI, builds and infrastructure drift (2026-10-24)
+- **CI green again** (red on every push since 2026-05): web `package.json` now declares `lucide-react` / `react-simple-maps` (+ types) that 23 files import; 83 TypeScript errors fixed by replacing `any` response aliases in `web/lib/api-client.ts` with types mirroring the router Pydantic models (three list endpoints were declared as arrays but return `{items}`); `next build` type-checks again (`ignoreBuildErrors` removed); CDK synth runs without credentials via `infra-cdk/test/ci.context.json`; GitHub Actions bumped to Node 24-based `@v7`.
+- **Reproducible images**: new root `.dockerignore` — `COPY web/. ./` had been overwriting the `npm ci` tree with the host's `node_modules` (~1 GB context), and secrets/`.env*` are now excluded.
+- **CDK matches production** ([ADR-0015](docs/decisions/0015-cdk-reconciled-with-deployed-state.md)): restored the API env (`PUBLIC_DOMAIN`, Cognito IDs, model IDs, `DEMO_PUBLIC_MODE`), the Code Interpreter / guardrail-log IAM, the EdgeStack SSM parameters, the RS256-verifying Lambda@Edge and the L1 CloudTrail — a deploy from `main` would have removed all of them. Codified the out-of-band custom domain (CloudFront alias + ACM, Cognito URLs). New deployed-state contract tests; image tags configurable via `-c ontology:apiImageTag`.
+- Lambda@Edge on `nodejs24.x` (Node 20 deprecated; CloudFront blocks edge-function updates on deprecated runtimes); public paths anchored and narrowed to `/_next/static/`.
+
+### Changed — Sonnet 5.5 ([ADR-0014](docs/decisions/0014-sonnet-5-5-converse-request-shape.md))
+- Chat, insights, safety NL routing, PDF ingest, data generators and the codegraph labeller use `global.anthropic.claude-sonnet-5-5`. Requests go through `api.aws_clients.converse_params`: no `temperature`, `toolChoice: auto` instead of forced tools, `output_config.effort` (`medium` agent / `low` single-shot). Verified live on Bedrock; `tests/test_bedrock_contract.py` guards the request shape.
+
+### Security
+- Auth middleware defaults are fail-closed (`DEMO_PUBLIC_MODE`, `REQUIRE_ORIGIN_AUTH`); the demo task definition sets them explicitly. Bad tokens return 401 instead of 500; Secrets Manager / JWKS fetches moved off the event loop.
+- Next.js 14.2.15 → 14.2.35 (middleware auth bypass, RSC DoS fixes) and `images.unoptimized` (Image Optimization RCE advisories have no 14.x fix); jsPDF 2.5 → 4.2.1; transitive audit fixes. Web image on `node:24-alpine`.
+- PDF ingest: 10 MB cap via HEAD, `%PDF-` check, extracted IDs validated before MERGE.
+
+### Fixed — API correctness (verified on a local Neo4j graph loaded by `data/load.py`)
+- Acquisition channel ROI was ~100× too low (kakao `sent` 173,535 vs 1,520; `cost` 27.3억 vs 2,500만) — row fan-out before `sum()`; per-campaign LTV deduped values instead of members.
+- VIP Opportunity double-counted pairs (missing `period: '2026-Q1'`).
+- Safety lens hid violating products behind `LIMIT 80`; tier-up summary counted 20 instead of 102 candidates; validation reported INCI/GS1 `0/0 ok` and channel coverage `220/250` when it was `0/250`; Concern ranking used a non-existent `ADDRESSED_BY`.
+- Object Explorer neighbour taps always 404'd (canvas used Neptune `~id`); now business keys.
+- Chat memory: `memory_recall` no longer trusts a model-supplied `actor_id`; datetime fields no longer break the next Converse call; assistant turns stored under the caller; `/ops/memory` passes the required `actorId`; chat stream always ends with a `stop` event; `/price/compare` returns each SKU once; `/ops/cost` flags failed queries instead of reporting $0.
+
+### Added — Ontology / loader ([ADR-0016](docs/decisions/0016-logistics-loader-and-derived-channel-availability.md))
+- `data/load.py` loads the logistics layer (Region/Channel hydrate, Warehouse, Carrier, Route, Shipment, Event, Inventory + 13 relationship types) and derives `Product-[:AVAILABLE_IN]->Channel` from channel-operated stock (197/250 products).
+- `inci:` ID normalisation (23 split ingredients merged — pregnancy lens now flags 7 products, was 1), spine `HAS_CONCERN` edges, false-positive-free narrative→spine bridges.
+- `tests/test_ontology_registry.py` enforces the six-spot type registration rule, colour consistency, loader coverage of every queried relationship and home-page counts. Fixed drift: Inventory TYPE_META, Manufacturer/Review/IndustryCategory colours, persona (45) / region (51) counts.
+
 ### Added — Code Knowledge Graph (codegraph)
 - New `/codegraph` page (Sidebar 메타 section) embedding the `graphify`-generated AST graph as a static iframe. **No LLM at build time** — graphify is an AST-only third-party skill, fully offline. Bundle ships in `web/public/codegraph/` (`graph.html` 1.3MB, `graph.json` 1.2MB, `manifest.json` 28KB, `GRAPH_REPORT.md` 44KB). Current snapshot: **1,751 nodes, 2,217 edges, 159 communities, 151 source files**.
 - Fullscreen toggle (ESC to exit), per-node click-through into the graphify viewer, side links to raw `graph.html` / `graph.json` / `GRAPH_REPORT.md` for deeper exploration.
@@ -256,6 +282,32 @@ Sidebar version bumped from `v0.1` → `v0.2.0`.
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html)을 따릅니다.
 
 ## [Unreleased]
+
+### 수정 — CI·빌드·인프라 drift (2026-10-24)
+- **CI 정상화** (2026-05 이후 모든 push 실패): 23개 파일이 import하는 `lucide-react`/`react-simple-maps`(+타입)를 `web/package.json`에 선언. `web/lib/api-client.ts`의 `any` 응답 별칭을 라우터 Pydantic 모델과 1:1 대응하는 타입으로 교체해 TypeScript 오류 83건 해결(목록 3종은 배열로 선언됐지만 실제로는 `{items}` 반환). `next build` 타입 검사 복원(`ignoreBuildErrors` 제거), 자격 증명 없는 CDK synth(`infra-cdk/test/ci.context.json`), GitHub Actions를 Node 24 기반 `@v7`로 갱신.
+- **재현 가능한 이미지**: 루트 `.dockerignore` 추가 — `COPY web/. ./`가 `npm ci` 결과를 호스트 `node_modules`로 덮어쓰고 있었음(빌드 컨텍스트 약 1GB). 비밀/`.env*` 제외.
+- **CDK = 운영 상태** ([ADR-0015](docs/decisions/0015-cdk-reconciled-with-deployed-state.md)): API env(`PUBLIC_DOMAIN`, Cognito ID, 모델 ID, `DEMO_PUBLIC_MODE`), Code Interpreter·Guardrail 로그 IAM, EdgeStack SSM 파라미터, RS256 검증 Lambda@Edge, L1 CloudTrail 복원 — `main`에서 배포했다면 전부 삭제될 상태였음. CLI로 추가된 커스텀 도메인(CloudFront alias + ACM, Cognito URL)을 코드화. 배포 상태 계약 테스트 추가, 이미지 태그는 `-c ontology:apiImageTag`로 지정.
+- Lambda@Edge `nodejs24.x` (Node 20 지원 종료 — CloudFront는 지원 종료 런타임의 Edge 함수 갱신을 거부), 공개 경로 앵커 적용 및 `/_next/static/`으로 축소.
+
+### 변경 — Sonnet 5.5 ([ADR-0014](docs/decisions/0014-sonnet-5-5-converse-request-shape.md))
+- 채팅·인사이트·안전성 NL 분류·PDF 인제스트·합성데이터 생성·codegraph 라벨러가 `global.anthropic.claude-sonnet-5-5` 사용. 요청은 `api.aws_clients.converse_params`로 생성: `temperature` 없음, 강제 도구 대신 `toolChoice: auto`, `output_config.effort`(에이전트 `medium` / 단발 `low`). Bedrock 실호출로 검증, `tests/test_bedrock_contract.py`가 요청 형태를 고정.
+
+### 보안
+- 인증 미들웨어 기본값 fail-closed (`DEMO_PUBLIC_MODE`, `REQUIRE_ORIGIN_AUTH`) — 데모 태스크 정의가 명시적으로 설정. 잘못된 토큰은 500이 아닌 401, Secrets Manager/JWKS 조회는 이벤트 루프 밖에서 실행.
+- Next.js 14.2.15 → 14.2.35 (middleware 인가 우회·RSC DoS 수정), `images.unoptimized` (Image Optimization RCE 권고는 14.x 수정본 없음), jsPDF 2.5 → 4.2.1, transitive 취약점 수정. web 이미지 `node:24-alpine`.
+- PDF 인제스트: HEAD로 10MB 상한, `%PDF-` 검사, MERGE 전 추출 ID 검증.
+
+### 수정 — API 정확성 (레포 로더로 적재한 로컬 Neo4j 그래프에서 검증)
+- Acquisition 채널 ROI 약 100배 과소 (kakao 발송 173,535 → 1,520, 비용 27.3억 → 2,500만) — `sum()` 전 행 증폭, 캠페인 LTV는 회원이 아닌 값 기준 중복 제거였음.
+- VIP Opportunity 쌍 중복 집계 (`period: '2026-Q1'` 누락).
+- 안전성 렌즈가 `LIMIT 80`으로 위반 상품 누락, tier-up 요약 후보 20 → 실제 102, 검증 리포트 INCI/GS1 `0/0 ok`·채널 커버리지 `220/250`(실제 `0/250`), Concern 정렬이 존재하지 않는 `ADDRESSED_BY` 사용.
+- 객체 탐색기 이웃 노드 탭이 항상 404 (캔버스가 Neptune `~id` 사용) → 업무 키로 변경.
+- 채팅 메모리: `memory_recall`이 모델이 보낸 `actor_id`를 신뢰하지 않음, datetime 필드가 다음 Converse 호출을 깨지 않음, 응답도 호출자 actor로 저장, `/ops/memory`가 필수 `actorId` 전달, 채팅 스트림은 항상 `stop`으로 종료, `/price/compare` SKU 중복 제거, `/ops/cost`는 실패 시 $0 대신 note 표시.
+
+### 추가 — 온톨로지 / 로더 ([ADR-0016](docs/decisions/0016-logistics-loader-and-derived-channel-availability.md))
+- `data/load.py`가 물류 레이어(Region/Channel 속성, Warehouse, Carrier, Route, Shipment, Event, Inventory + 관계 13종)를 적재하고, 채널 운영 거점 재고에서 `Product-[:AVAILABLE_IN]->Channel`을 도출 (250개 중 197개).
+- `inci:` ID 정규화 (갈라진 성분 23개 통합 — 임산부 렌즈 위반 상품 1 → 7), spine `HAS_CONCERN` 엣지, 오탐 없는 서사형→spine 브리지.
+- `tests/test_ontology_registry.py`가 6곳 타입 등록 규칙·색상 일관성·조회 관계의 로더 생성 여부·홈 카운트를 강제. drift 수정: Inventory TYPE_META, Manufacturer/Review/IndustryCategory 색상, 페르소나(45)/지역(51) 카운트.
 
 ### 추가 — 코드 지식 그래프 (codegraph)
 - 신규 `/codegraph` 페이지 (사이드바 메타 섹션) — `graphify`가 생성한 AST 그래프를 정적 iframe으로 임베드. **빌드 시 LLM 호출 0** — graphify는 AST-only 서드파티 스킬, 오프라인 동작. 정적 자산은 `web/public/codegraph/` 에 번들. 현재 스냅샷: **1,751 노드, 2,217 엣지, 159 커뮤니티, 151 소스 파일**.

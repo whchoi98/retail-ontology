@@ -17,6 +17,11 @@ CDK snapshot tests live separately under `infra-cdk/test/` (Jest), not here.
 - `api/test_models.py` — Pydantic validation for `SearchRequest` / `SearchResponse` (required fields, bounds, defaults).
 - `api/test_health.py` — `/healthz` returns 200; unknown route 404.
 - `api/test_search_integration.py` — `/api/search` 422 on bad payload; happy path with mocked `hybrid_search` + `subgraph_for_skus`; subgraph failure isolation (200 with `_error`, not 500).
+- `api/test_auth_middleware.py` — fail-closed defaults (unset `DEMO_PUBLIC_MODE` enforces JWT, unset `REQUIRE_ORIGIN_AUTH` enforces the origin header), 401 (not 500) for missing/malformed tokens.
+- `api/test_chat_price_integration.py` — chat SSE always ends with `stop` even when the agent raises; `/api/price/compare` returns each SKU once.
+- `api/test_ingest_integration.py` — PDF ingest size cap (HEAD before read), `%PDF-` check, extracted-ID validation.
+- `test_bedrock_contract.py` — AST scan of every Converse call site (no `temperature`/`topP`, no forced `toolChoice`), `converse_params`, agent memory loop (caller-scoped recall, JSON-safe tool results).
+- `test_ontology_registry.py` — six-spot type registration, colour consistency/uniqueness, every queried relationship created by the loader, home chip counts vs `data/output/` (skips when absent).
 
 ## Conventions
 

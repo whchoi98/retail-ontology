@@ -48,7 +48,7 @@ aws sts get-caller-identity
 
 # Bedrock model access
 aws bedrock list-foundation-models --region ap-northeast-2 \
-  --query 'modelSummaries[?contains(modelId, `claude-sonnet-4-6`)]'
+  --query 'modelSummaries[?contains(modelId, `claude-sonnet-5-5`)]'
 
 # Neptune (must run from inside the VPC; will fail from a laptop — that's expected)
 nslookup ontology-retail-dev-neptune.cluster-<cluster-suffix>.ap-northeast-2.neptune.amazonaws.com

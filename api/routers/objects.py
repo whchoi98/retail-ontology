@@ -45,7 +45,9 @@ _TYPE_REGISTRY: Dict[str, Dict[str, str]] = {
     "concern": {
         "label": "Concern", "id_prop": "concern_id", "name_prop": "name_ko",
         "order_by": (
-            "OPTIONAL MATCH (n)-[:ADDRESSED_BY]->(ing) "
+            # Concern→Ingredient edges are PREFERS_/AVOIDS_INGREDIENT (there
+            # is no ADDRESSED_BY relationship in the graph).
+            "OPTIONAL MATCH (n)-->(ing:Ingredient) "
             "WITH n, count(DISTINCT ing) AS ingredients "
             "RETURN n, ingredients AS rank_score "
             "ORDER BY ingredients DESC"
@@ -215,6 +217,8 @@ _TYPE_REGISTRY: Dict[str, Dict[str, str]] = {
         ),
     },
 }
+
+_SPEC_BY_LABEL: Dict[str, Dict[str, str]] = {spec["label"]: spec for spec in _TYPE_REGISTRY.values()}
 
 
 class ObjectListItem(BaseModel):
@@ -398,6 +402,22 @@ def _label_of(node: Any) -> str:
     return labels[0] if labels else ""
 
 
+def _business_id(node: Any) -> str:
+    """Canvas id for a node: its registry key (sku_id, concern_id, ...).
+
+    The detail endpoint looks nodes up by that key, while Neptune's `~id` for
+    MERGE-created nodes is a server-generated UUID — so tapping a neighbour
+    whose canvas id was the `~id` always 404'd. Labels outside the registry
+    (e.g. Route) keep `~id`.
+    """
+    spec = _SPEC_BY_LABEL.get(_label_of(node))
+    if spec:
+        key = _coerce_props(node).get(spec["id_prop"])
+        if key not in (None, ""):
+            return str(key)
+    return _node_id(node)
+
+
 @router.get("/objects/{slug}", response_model=ObjectListResponse)
 def list_objects(slug: str, limit: int = 30) -> ObjectListResponse:
     spec = _spec_or_404(slug)
@@ -474,15 +494,17 @@ def object_detail(slug: str, obj_id: str) -> ObjectDetailResponse:
     nodes_raw = [node] + neighbors_raw
     edges_raw = [e for e in (row.get("edges") or []) if isinstance(e, dict)]
 
+    # Edges reference endpoints by `~id`; translate to the canvas ids.
+    canvas_id = {_node_id(n): _business_id(n) for n in nodes_raw}
     subgraph = {
         "nodes": [
-            {"data": {"id": _node_id(n), "label": _label_of(n), **_coerce_props(n)}}
+            {"data": {"id": canvas_id[_node_id(n)], "label": _label_of(n), **_coerce_props(n)}}
             for n in nodes_raw if isinstance(n, dict)
         ],
         "edges": [
             {"data": {
-                "source": _node_id(e.get("~start", "")),
-                "target": _node_id(e.get("~end", "")),
+                "source": canvas_id.get(_node_id(e.get("~start", "")), _node_id(e.get("~start", ""))),
+                "target": canvas_id.get(_node_id(e.get("~end", "")), _node_id(e.get("~end", ""))),
                 "label": e.get("~type", ""),
                 **(e.get("~properties") or {}),
             }}

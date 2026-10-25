@@ -20,11 +20,11 @@ A search · B chat · C insights · D persona-match · E safety · F substitute 
 |-------|--------|
 | Backend runtime | Python 3.12 on Fargate ARM64 |
 | Backend framework | FastAPI + Pydantic v2 + uvicorn |
-| Frontend runtime | Node.js 20 on Fargate ARM64 |
-| Frontend framework | Next.js 14 App Router (standalone output) + React 18 + Tailwind |
+| Frontend runtime | Node.js 24 on Fargate ARM64 |
+| Frontend framework | Next.js 14.2.35 App Router (standalone output) + React 18 + Tailwind |
 | Graph DB | Amazon Neptune (openCypher endpoint) |
 | Search | OpenSearch Serverless (Nori BM25 + Cohere KNN, RRF fusion) |
-| Foundation models | Bedrock Sonnet 4.6 for chat/insights, Cohere embed-v4 for vectors, Cohere rerank-v3 |
+| Foundation models | Bedrock Sonnet 5.5 for chat/insights, Cohere embed-v4 for vectors (no reranker in ap-northeast-2 — RRF order) |
 | Memory | AgentCore Memory (short-term session + long-term user namespaces) |
 | Sandbox | AgentCore Code Interpreter Firecracker microVM (matplotlib + NanumGothic) |
 | Maps | react-simple-maps + d3-geo + Korean sido GeoJSON (KOSTAT 행정구역코드) |
@@ -97,8 +97,8 @@ python3 scripts/eval_wow_queries.py
 
 # Offline test surface (run before commit / pushed by CI)
 pip install -r api/requirements.txt -r requirements-dev.txt
-pytest tests -q                      # 28 tests: 16 smoke + 5 models + 2 health + 5 search integration
-cd infra-cdk && npx jest --ci        # 6 CDK stack snapshot tests
+pytest tests -q                      # 176 tests: smoke, service units, Bedrock request contract, ontology registry, API integration
+cd infra-cdk && npx jest --ci        # 21 tests: 6 stack snapshots + 15 deployed-state contracts
 python -m compileall -q api data scripts   # AST validation (also a CI job)
 ```
 
@@ -116,13 +116,15 @@ python -m compileall -q api data scripts   # AST validation (also a CI job)
 
 ### Models
 
-- All chat and insights Bedrock Converse calls use Sonnet 4.6 (env var `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-4-6`). Do not silently downgrade to Haiku Lite.
-- Reranker is Cohere `rerank-v3` via cross-region inference profile. Falls back to RRF order on any error.
+- All chat and insights Bedrock Converse calls use Sonnet 5.5 (env var `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-5`). Do not silently downgrade to Haiku Lite.
+- Build Converse kwargs with `api.aws_clients.converse_params(model_id, max_tokens=..., effort=...)`. Sonnet 5.5 returns `ValidationException` for a non-default `temperature`/`top_p` and for forced `toolChoice` (`tool`/`any`) — use `{"auto": {}}` plus a system-prompt instruction. Thinking is adaptive by default, so read content blocks by type (never `content[0]["text"]`) and size `max_tokens` for thinking. Effort: `medium` for the multi-step tool agent, `low` for single-shot generation/classification.
+- Reranker: `BEDROCK_RERANKER_INFERENCE_PROFILE_ARN` points at `cohere.rerank-v3`, which does not exist in ap-northeast-2 (verified 2026-10-24: ResourceNotFound; Seoul offers only `cohere.embed-v4:0`). Search therefore always returns RRF order. `cohere.rerank-v3-5:0` exists in ap-northeast-1 if cross-region reranking is wanted.
 
 ### Infrastructure
 
 - All Fargate tasks are ARM64. Building on Intel without `--platform linux/arm64` ships an x86 image that ECS rejects.
-- ECS services use `:latest` plus a SHA-pinned tag. For deterministic rollouts, register a new task definition revision pinning the SHA-tagged image rather than relying on `:latest` cache invalidation.
+- ECS services use `:latest` plus a SHA-pinned tag. For deterministic rollouts pass `-c ontology:apiImageTag=<sha-tag>` (and `webImageTag`) to `cdk deploy` — a task-definition replacement otherwise rolls the service to whatever `:latest` points at. Live-only settings (hand-registered task-def revisions, CLI-added aliases) are invisible to `cdk diff` and get overwritten on the next update; codify them instead (ADR-0015).
+- Lambda@Edge must run a supported Node runtime: CloudFront refuses to create or update edge functions on deprecated runtimes.
 - Neptune is in private subnets — `dev` EC2 cannot reach it directly. Run loaders as one-shot ECS tasks in the same SG.
 
 ### Security
@@ -134,11 +136,11 @@ python -m compileall -q api data scripts   # AST validation (also a CI job)
 
 ### Testing & CI
 
-- **Test layout**: `tests/test_smoke.py` (16 router import tests) + `tests/api/` (Pydantic models, /healthz, /api/search integration with `httpx.AsyncClient` + boto3 mocked at import-site) + `infra-cdk/test/stacks.test.ts` (Jest snapshot per stack).
-- **Env defaults**: `tests/conftest.py` sets dummy values for every `api.config.Settings` field at collection time + `DEMO_PUBLIC_MODE=true` + `REQUIRE_ORIGIN_AUTH=false`. Production deployments leave these unset (fail-closed defaults).
+- **Test layout**: `tests/test_smoke.py` (router imports) + `tests/test_service_units.py` + `tests/test_bedrock_contract.py` (Converse request shape, agent memory loop) + `tests/test_ontology_registry.py` (six-spot registration, colours, loader coverage) + `tests/api/` (FastAPI integration with `httpx.AsyncClient`, boto3 mocked at import-site — search, chat, price, ingest, auth middleware, persona-match, insights) + `infra-cdk/test/stacks.test.ts` (snapshots + deployed-state contracts).
+- **Env defaults**: `tests/conftest.py` sets dummy values for every `api.config.Settings` field at collection time + `DEMO_PUBLIC_MODE=true` + `REQUIRE_ORIGIN_AUTH=false`. The app defaults are fail-closed (JWT + origin header required); the demo task definition sets both flags explicitly in `compute-stack.ts`.
 - **Mocking**: patch at the import-site (`patch("api.routers.search.search.hybrid_search", ...)`), not at the source module. Keeps tests isolated from real AWS.
-- **CI gates** (`.github/workflows/ci.yml`): four jobs run on push/PR to `main` with concurrency cancel-in-progress — `python-ast` (compileall), `tsc-check` (matrix [web, infra-cdk]), `cdk-synth` (dummy account + jest snapshots), `pytest`. Wall time <13s for the test jobs.
-- **Snapshot updates**: after intentional CDK changes run `cd infra-cdk && npx jest -u` and review the diff. Snapshot lives at `infra-cdk/test/__snapshots__/stacks.test.ts.snap` (~7700 lines).
+- **CI gates** (`.github/workflows/ci.yml`): four jobs run on push/PR to `main` with concurrency cancel-in-progress — `python-ast` (compileall), `tsc-check` (matrix [web, infra-cdk]), `cdk-synth` (dummy account; seeds `cdk.context.json` from `infra-cdk/test/ci.context.json` so `Vpc.fromLookup` resolves without credentials, then jest), `pytest`. Actions are the Node 24-based `@v7` majors.
+- **Snapshot updates**: after intentional CDK changes run `cd infra-cdk && npx jest -u` and review the diff. Snapshot lives at `infra-cdk/test/__snapshots__/stacks.test.ts.snap` (~7700 lines). Snapshots are not proof of production parity — the deployed-state contract tests and `npx cdk diff --no-change-set` against the live stacks are.
 - **Wow-query eval enforcement**: `scripts/eval_wow_queries.py` exits 1 at <85% pass rate (matches threshold in `.claude/commands/test-all.md`). Eval script needs a deployed CloudFront — for offline CI use the pytest suite.
 
 ### Harness (.claude/)
@@ -154,7 +156,7 @@ python -m compileall -q api data scripts   # AST validation (also a CI job)
 When a session-level decision changes any of the following, update the corresponding doc immediately rather than letting it drift:
 
 - Adding a new scenario (A–Z badge): update sidebar in `web/components/Sidebar.tsx`, add page under `web/app/<slug>/`, add API router under `api/routers/<slug>.py`, register in `api/main.py`, add a typed function + response types in `web/lib/api-client.ts`, add a card to the home page grid in `web/app/page.tsx` (with a unique color from the `CARD_COLOR` map), document the route in [docs/api-reference.md](docs/api-reference.md), add a CHANGELOG entry (EN + KR), append a smoke-test parametrize entry in `tests/test_smoke.py`, and add a step to `web/components/GuidedTour.tsx`.
-- Adding a new Knowledge Graph node type: update **all six** registration spots — `_TYPE_REGISTRY` in `api/routers/objects.py`, `TYPE_META` + `LABEL_TO_SLUG` in `web/app/objects/[type]/page.tsx`, sidebar 객체 탐색 section in `web/components/Sidebar.tsx`, `_CLASSES`/`_RELATIONS` in `api/routers/ontology.py`, the home page chip group in `web/app/page.tsx`, and (if persistent in synthetic data) `data/schemas.py` + a generator in `data/synthetic/`. **Missing any one of these makes the new type invisible to its consumer** — e.g., IndustryCategory was registered in only 1 of 6 spots through v0.7.0, breaking Object Explorer navigation. Run `grep -l <NodeLabel> api/routers/{objects,ontology}.py web/app/objects/\[type\]/page.tsx web/components/Sidebar.tsx` after to verify all 4 frontend/router files mention it.
+- Adding a new Knowledge Graph node type: update **all six** registration spots — `_TYPE_REGISTRY` in `api/routers/objects.py`, `TYPE_META` + `LABEL_TO_SLUG` in `web/app/objects/[type]/page.tsx`, sidebar 객체 탐색 section in `web/components/Sidebar.tsx`, `_CLASSES`/`_RELATIONS` in `api/routers/ontology.py`, the home page chip group in `web/app/page.tsx`, and (if persistent in synthetic data) `data/schemas.py` + a generator in `data/synthetic/`. **Missing any one of these makes the new type invisible to its consumer** — e.g., IndustryCategory was registered in only 1 of 6 spots through v0.7.0, breaking Object Explorer navigation. `tests/test_ontology_registry.py` enforces the rule (plus colour consistency and loader coverage of every queried relationship); intentional exceptions go in its allow-lists.
 - Adding a new logo preset: drop SVG into `web/public/logos/<id>.svg`, append to `LOGO_PRESETS` in `web/components/CompanyLogo.tsx`. Default preset can be overridden at build time via `NEXT_PUBLIC_DEFAULT_LOGO_PRESET=<id>` in `web/Dockerfile` or task-def env. Live demo swap is just clicking the logo (localStorage-persisted, no rebuild).
 - Refreshing the code-knowledge graph (`/codegraph`): run `./scripts/refresh_codegraph.sh` after non-trivial code changes — this regenerates `web/public/codegraph/{graph.html, graph.json, manifest.json, GRAPH_REPORT.md, community_labels.json, community_meta.json}`. Bedrock Sonnet labels each community in 4-field structured JSON (label / description / key_concepts / top_files); graph.html is patched in-place to show semantic community names instead of "Community NNN".
 - Adding a new agent tool: register in `api/services/agent.py:TOOL_SPECS` (JSON Schema), add a branch to `_dispatch_tool`, and update the system prompt with chaining hints if the tool depends on another (e.g., `semantic_search` → `inventory_lookup`).

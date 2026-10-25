@@ -10,13 +10,13 @@ Scenario UIs (A–M), knowledge-graph object explorer, ontology meta views, oper
 - `app/(md)/` — route group for MD-facing scenarios (insights).
 - `app/match/`, `app/safety/`, `app/substitute/`, `app/price/`, `app/churn/`, `app/acquisition/`, `app/tier-up/`, `app/coverage/`, `app/vip/` — top-level scenario routes for D, E, F, G, I, J, K, L, M respectively.
 - `app/codegraph/` — meta page embedding `web/public/codegraph/graph.html` (graphify static bundle) with optional community side-panel powered by `community_meta.json`.
-- `app/objects/[type]/` — dynamic Knowledge Graph object explorer (20 types: product, ingredient, concern, trend, brand, category, persona, channel, manufacturer, review, region, warehouse, carrier, event, member, tier, campaign, transaction, touchpoint, **industry_category**).
+- `app/objects/[type]/` — dynamic Knowledge Graph object explorer (22 types: product, ingredient, concern, trend, brand, category, persona, channel, manufacturer, review, region, warehouse, carrier, event, member, tier, campaign, transaction, touchpoint, **industry_category**, plus shipment / inventory reachable by URL and neighbour taps only). Canvas node ids are business keys (`sku_id`, `concern_id`, …) so a tap can fetch detail directly; `tests/test_ontology_registry.py` keeps `TYPE_META` / `LABEL_TO_SLUG` in sync with the API registry.
 - `app/ops/[area]/` — dynamic operations console (ingest, guardrail, memory, eval, trace).
 - `app/{schema,standards,validation}/` — ontology meta views.
 - `app/logistics/page.tsx` — Scenario H: Korean choropleth map + KPI strip + tabbed right panel (거점·운송사 / 물류 도우미).
 - `components/` — shared widgets: `Sidebar`, `SidebarAuth`, `PersonaSwitch`, `GuidedTour`, `CytoscapeView`, `LogisticsChatPanel`.
 - `components/map/KoreaMapView.tsx` — react-simple-maps + d3-geo wrapper, consumes `public/korea-provinces.json` (KOSTAT 17-sido, 146 KB) with 5:4 viewBox.
-- `lib/api-client.ts` — typed REST + SSE client. Single file; one function per endpoint.
+- `lib/api-client.ts` — typed REST + SSE client. Single file; one function per endpoint. Response types are named after and mirror the router Pydantic models — update both sides together.
 - `lib/persona-context.tsx` — global active-persona React Context backed by localStorage.
 
 ## Conventions
@@ -46,4 +46,4 @@ Scenario UIs (A–M), knowledge-graph object explorer, ontology meta views, oper
 cd web && npx tsc --noEmit
 ```
 
-Always run before pushing — the Docker build does the same and a failure breaks deploy.
+Always run before pushing — `next build` (and therefore the Docker build) type-checks too, so a type error fails the image build. The image installs only what `package-lock.json` lists (`.dockerignore` keeps the host `node_modules` out), so every import must be a declared dependency.

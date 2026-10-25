@@ -1,6 +1,6 @@
 # ADR-0005: Narrative→Spine Persona Bridge via Label-Keyword Matching
 
-- Status: Accepted
+- Status: Accepted — keyword table superseded by [ADR-0016](0016-logistics-loader-and-derived-channel-availability.md) (standalone-age match, "아이" removed, "등산" added)
 - Date: 2026-05-08
 - Deciders: whchoi (solo SA)
 - Tags: persona, ontology, neptune, demo-coherence
