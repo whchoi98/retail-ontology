@@ -1,0 +1,40 @@
+# Build context is the repo root for both api/Dockerfile and web/Dockerfile.
+# Keep it to what the images COPY: api/, data/, scripts/, ontology/, web/.
+
+# VCS / editor / harness
+.git
+.github
+.claude
+.superpowers
+.harness-eval
+.local
+.mcp.json
+.editorconfig
+
+# Dependencies and build output — the images install their own.
+# (Without this, `COPY web/. ./` overwrote the `npm ci` tree with the host's
+# node_modules, so builds only worked on the machine that had them.)
+**/node_modules
+**/.next
+web/out
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+
+# Secrets must never enter an image layer
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+
+# Not needed at runtime
+infra-cdk
+docs
+tests
+tools
+graphify-out
+screenshot_video
+# Loader pulls these from S3 (`python -m data.load --from-s3`)
+data/output

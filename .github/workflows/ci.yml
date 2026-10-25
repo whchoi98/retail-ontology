@@ -19,8 +19,8 @@ jobs:
     name: Python AST validate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: compileall (api/, data/, scripts/)
@@ -37,10 +37,10 @@ jobs:
       matrix:
         workspace: [web, infra-cdk]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
           cache-dependency-path: ${{ matrix.workspace }}/package-lock.json
       - name: npm ci
@@ -56,15 +56,21 @@ jobs:
     name: CDK synth (all stacks)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
           cache-dependency-path: infra-cdk/package-lock.json
       - name: npm ci
         working-directory: infra-cdk
         run: npm ci
+      # No AWS credentials in CI: seed the context cache with the VPC + AZ
+      # lookup results for the dummy account so Vpc.fromLookup (cdk.json
+      # importVpcId) synthesizes exactly as it does for a real deploy.
+      - name: seed lookup context (dummy account)
+        working-directory: infra-cdk
+        run: cp test/ci.context.json cdk.context.json
       - name: cdk synth
         working-directory: infra-cdk
         env:
@@ -76,14 +82,14 @@ jobs:
         run: npx jest --ci
 
   # 4) pytest — Python unit + integration tests.
-  #    Lives in tests/. Currently a smoke test that verifies api modules
-  #    import cleanly; richer tests land via the tests/api/ work.
+  #    Smoke imports (tests/test_smoke.py), service units, and FastAPI
+  #    integration tests (tests/api/) with AWS mocked at the import site.
   pytest:
     name: pytest
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip

@@ -1,0 +1,70 @@
+{
+  "availability-zones:account=000000000000:region=ap-northeast-2": [
+    "ap-northeast-2a",
+    "ap-northeast-2b",
+    "ap-northeast-2c",
+    "ap-northeast-2d"
+  ],
+  "vpc-provider:account=000000000000:filter.vpc-id=vpc-0dfa5610180dfa628:region=ap-northeast-2:returnAsymmetricSubnets=true": {
+    "vpcId": "vpc-0dfa5610180dfa628",
+    "vpcCidrBlock": "10.100.0.0/16",
+    "ownerAccountId": "000000000000",
+    "availabilityZones": [],
+    "subnetGroups": [
+      {
+        "name": "Public",
+        "type": "Public",
+        "subnets": [
+          {
+            "subnetId": "subnet-00000000000000001",
+            "cidr": "10.100.0.0/24",
+            "availabilityZone": "ap-northeast-2a",
+            "routeTableId": "rtb-00000000000000002"
+          },
+          {
+            "subnetId": "subnet-00000000000000003",
+            "cidr": "10.100.1.0/24",
+            "availabilityZone": "ap-northeast-2b",
+            "routeTableId": "rtb-00000000000000004"
+          }
+        ]
+      },
+      {
+        "name": "Private",
+        "type": "Private",
+        "subnets": [
+          {
+            "subnetId": "subnet-00000000000000005",
+            "cidr": "10.100.16.0/20",
+            "availabilityZone": "ap-northeast-2a",
+            "routeTableId": "rtb-00000000000000006"
+          },
+          {
+            "subnetId": "subnet-00000000000000007",
+            "cidr": "10.100.32.0/20",
+            "availabilityZone": "ap-northeast-2b",
+            "routeTableId": "rtb-00000000000000008"
+          }
+        ]
+      },
+      {
+        "name": "Isolated",
+        "type": "Isolated",
+        "subnets": [
+          {
+            "subnetId": "subnet-00000000000000009",
+            "cidr": "10.100.48.0/23",
+            "availabilityZone": "ap-northeast-2a",
+            "routeTableId": "rtb-0000000000000000a"
+          },
+          {
+            "subnetId": "subnet-0000000000000000b",
+            "cidr": "10.100.50.0/23",
+            "availabilityZone": "ap-northeast-2b",
+            "routeTableId": "rtb-0000000000000000c"
+          }
+        ]
+      }
+    ]
+  }
+}

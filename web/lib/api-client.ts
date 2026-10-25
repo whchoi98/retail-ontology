@@ -738,40 +738,275 @@ export async function vipTrajectory(opts: {
   return res.json();
 }
 
-// ─── Wide-scope passthroughs for scenarios D/E/F/G/H + objects + ontology + ops
+// ─── Scenarios D/E/F/G/H + objects + ontology + ops
 //
-// These functions exist to satisfy import-resolution from the untracked
-// scenario pages (web/app/{logistics,match,ops,price,safety,schema,standards,
-// substitute,validation}/...). The Python routers behind them are now all
-// registered in api/main.py (commits 614be82 + 0499324) and return Pydantic-
-// validated payloads. TS shapes are kept `any` here intentionally — adding
-// them would require mirroring ~15 router Pydantic models that may still
-// evolve. The pages access fields via dot-notation; TypeScript's structural
-// typing lets `any` flow through.
+// Shapes mirror the Pydantic response models in api/routers/*.py (named the
+// same on both sides). `Dict[str, Any]` maps to `Record<string, any>` because
+// pages read those free-form Neptune property bags by dot-notation. Keep these
+// in sync when a router model changes — `npx tsc --noEmit` (CI tsc-check)
+// catches page-side drift.
 
-export type ObjectListResponse = any;
-export type ObjectDetailResponse = any;
-export type SafetyProfile = any;
-export type SafetyCheckResponse = any;
-export type PersonaListItem = any;
-export type PersonaMatchResponse = any;
-export type SubstituteSampleProduct = any;
-export type SubstituteResponse = any;
-export type PriceCompareResponse = any;
-export type SchemaResponse = any;
-export type StandardsTableResponse = any;
-export type ValidationCheck = any;
-export type ValidationResponse = any;
-export type LogisticsNetworkResponse = any;
-export type LogisticsKpi = any;
-export type WarehouseDetailResponse = any;
-export type InventoryListResponse = any;
-export type IngestStatus = any;
-export type GuardrailResponse = any;
-export type MemorySnapshot = any;
-export type EvalResponse = any;
-export type TraceResponse = any;
-export type CostResponse = any;
+type Props = Record<string, any>;
+
+// Object Explorer — api/routers/objects.py
+export type ObjectListItem = { id: string; name: string; rank_score: number; properties: Props };
+export type ObjectListResponse = { type: string; label: string; total: number; items: ObjectListItem[] };
+export type ObjectDetailResponse = {
+  type: string;
+  label: string;
+  id: string;
+  name: string;
+  properties: Props;
+  subgraph: Subgraph;
+  neighbor_summary: Record<string, number>;
+};
+
+// Safety (E) — api/routers/safety.py
+export type SafetyProfile = Props;
+export type SafetyProductHit = {
+  sku_id: string;
+  name: string;
+  domain?: string | null;
+  score: number;
+  violations: string[];
+  matched_concerns: string[];
+};
+export type SafetyCheckResponse = {
+  profile_id: string;
+  profile_label: string;
+  profile_desc: string;
+  domain?: string | null;
+  matched_concerns: Props[];
+  safe: SafetyProductHit[];
+  violating: SafetyProductHit[];
+  summary_ko: string;
+  subgraph: Subgraph;
+};
+
+// Persona match (D) — api/routers/persona_match.py
+export type PersonaListItem = Props;
+export type RecommendedProduct = {
+  sku_id: string;
+  name: string;
+  score: number;
+  concern_match: number;
+  prefer_score: number;
+  violation_count: number;
+  violations: string[];
+  properties: Props;
+};
+export type PersonaMatchResponse = {
+  persona: Props;
+  concerns: Props[];
+  preferred_ingredients: string[];
+  avoided_ingredients: string[];
+  recommendations: RecommendedProduct[];
+  warnings: RecommendedProduct[];
+  subgraph: Subgraph;
+};
+
+// Substitute (F) — api/routers/substitute.py
+export type SubstituteSampleProduct = Props;
+export type SubstituteCandidate = {
+  sku_id: string;
+  name: string;
+  brand_id?: string | null;
+  domain?: string | null;
+  price_krw?: number | null;
+  price_delta_pct?: number | null;
+  score: number;
+  shared_ingredients: string[];
+  shared_concerns: string[];
+  properties: Props;
+};
+export type SubstituteResponse = {
+  original: Props;
+  category: Props;
+  candidates: SubstituteCandidate[];
+  subgraph: Subgraph;
+};
+
+// Price (G) — api/routers/price.py
+export type ChannelPrice = {
+  channel_id: string;
+  channel_name_ko: string;
+  available: boolean;
+  in_stock: boolean;
+  list_price_krw: number;
+  discount_pct: number;
+  final_price_krw: number;
+  persona_bonus: number;
+  score: number;
+};
+export type PriceCandidate = {
+  sku_id: string;
+  name: string;
+  domain?: string | null;
+  brand_id?: string | null;
+  base_price_krw: number;
+  channels: ChannelPrice[];
+  best_channel_id?: string | null;
+  best_channel_reason?: string | null;
+};
+export type PriceCompareResponse = {
+  query_echo: string;
+  persona?: string | null;
+  persona_label?: string | null;
+  candidates: PriceCandidate[];
+};
+
+// Ontology meta — api/routers/ontology.py
+export type SchemaResponse = {
+  classes: Props[];
+  relations: Props[];
+  node_counts: Record<string, number>;
+  edge_counts: Record<string, number>;
+  standards: Record<string, string>[];
+};
+export type StandardsTableResponse = {
+  file: string;
+  columns: string[];
+  rows: Record<string, string>[];
+  total: number;
+};
+export type ValidationCheck = {
+  name: string;
+  standard: string;
+  expected: number;
+  covered: number;
+  missing: string[];
+  severity: 'ok' | 'warn' | 'error' | string;
+  note: string;
+};
+export type ValidationResponse = { checks: ValidationCheck[] };
+
+// Logistics (H) — api/routers/logistics.py
+export type RegionOut = {
+  region_code: string;
+  name_ko: string;
+  level: string;
+  lat: number;
+  lng: number;
+  population?: number | null;
+};
+export type WarehouseType = 'mfr' | 'rdc' | '3pl' | 'lastmile';
+export type WarehouseOut = {
+  wh_id: string;
+  name_ko: string;
+  type: WarehouseType;
+  region_code: string;
+  lat: number;
+  lng: number;
+  capacity_pallets: number;
+  cold_chain: boolean;
+  operator_label?: string | null;
+};
+export type CarrierOut = { carrier_id: string; name_ko: string; mode: string };
+export type RouteOut = {
+  route_id: string;
+  from_wh_id: string;
+  to_wh_id: string;
+  carrier_id: string;
+  distance_km: number;
+  transit_hours: number;
+};
+export type LogisticsNetworkResponse = {
+  regions: RegionOut[];
+  warehouses: WarehouseOut[];
+  carriers: CarrierOut[];
+  routes: RouteOut[];
+};
+export type WarehouseDetailResponse = Omit<WarehouseOut, 'operator_label'> & {
+  region_name_ko?: string | null;
+  operator_label?: string | null;
+  inbound_routes: RouteOut[];
+  outbound_routes: RouteOut[];
+  recent_shipments: Props[];
+};
+export type CarrierKpi = {
+  carrier_id: string;
+  name_ko: string;
+  total: number;
+  delivered: number;
+  in_transit: number;
+  delayed: number;
+  exception: number;
+  on_time_rate: number;
+};
+export type LogisticsKpi = {
+  total_shipments: number;
+  delivered: number;
+  in_transit: number;
+  delayed: number;
+  exception: number;
+  on_time_rate: number;
+  avg_transit_hours: number;
+  active_events: number;
+  carriers: CarrierKpi[];
+};
+export type InventoryRow = {
+  inv_id: string;
+  wh_id: string;
+  wh_name_ko?: string | null;
+  sku_id: string;
+  sku_name_ko?: string | null;
+  on_hand_pallets: number;
+  capacity_pallets: number;
+  days_of_cover: number;
+  last_updated: string;
+  temperature: string;
+};
+export type InventoryListResponse = { rows: InventoryRow[]; total_pallets: number; total_skus: number };
+
+// Ops console — api/routers/ops.py
+export type IngestStatus = {
+  neptune: Record<string, number>;
+  opensearch_docs: number;
+  opensearch_index: string;
+};
+export type GuardrailEvent = { timestamp: number; message: string };
+export type GuardrailResponse = { events: GuardrailEvent[]; bedrock_guardrail_id: string };
+export type MemorySnapshotEvent = {
+  actor_id?: string | null;
+  role?: string | null;
+  text?: string | null;
+  event_timestamp?: string | null;
+  raw: Props;
+};
+export type MemorySnapshot = {
+  memory_id: string;
+  session_id: string | null;
+  events: MemorySnapshotEvent[];
+};
+export type EvalRow = {
+  q: string;
+  keywords: string[];
+  hit_count: number;
+  passed: boolean;
+  latency_ms: number;
+  error?: string | null;
+};
+export type EvalResponse = {
+  pass_rate: number;
+  passes: number;
+  total: number;
+  avg_latency_ms: number;
+  cached_at_unix: number;
+  rows: EvalRow[];
+};
+export type CostPoint = { date: string; amount: number };
+export type CostService = { name: string; code: string; total: number; yesterday: number; points: CostPoint[] };
+export type CostResponse = {
+  days: number;
+  currency: string;
+  services: CostService[];
+  total: number;
+  yesterday: number;
+  points: CostPoint[];
+  note?: string | null;
+};
+export type TraceEvent = { ts: number; session_id: string; actor_id: string; tool: string; input: Props };
+export type TraceResponse = { events: TraceEvent[]; total: number };
 
 async function _get<T = any>(path: string, label: string): Promise<T> {
   const r = await fetch(`${BASE}${path}`);
@@ -797,13 +1032,13 @@ export const getObjectDetail = (type: string, id: string) =>
 
 // Safety (E)
 export const listSafetyProfiles = () =>
-  _get<SafetyProfile[]>(`/api/safety/profiles`, 'listSafetyProfiles');
+  _get<{ items: SafetyProfile[] }>(`/api/safety/profiles`, 'listSafetyProfiles');
 export const safetyCheck = (body: unknown) =>
   _post<SafetyCheckResponse>(`/api/safety-check`, body, 'safetyCheck');
 
 // Persona match (D)
 export const listPersonas = (limit = 60, opts: { segment_eligible?: boolean } = {}) =>
-  _get<PersonaListItem[]>(
+  _get<{ items: PersonaListItem[]; total: number }>(
     `/api/personas?limit=${limit}` +
       (opts.segment_eligible ? '&segment_eligible=true' : ''),
     'listPersonas',
@@ -813,7 +1048,7 @@ export const personaMatch = (personaId: string, topK = 10) =>
 
 // Substitute (F)
 export const substituteSamples = (limit = 15) =>
-  _get<SubstituteSampleProduct[]>(`/api/substitute/sample-products?limit=${limit}`, 'substituteSamples');
+  _get<{ items: SubstituteSampleProduct[] }>(`/api/substitute/sample-products?limit=${limit}`, 'substituteSamples');
 export const substitute = (skuId: string, sameBrandOk = false, topK = 8) =>
   _post<SubstituteResponse>(`/api/substitute`, { sku_id: skuId, same_brand_ok: sameBrandOk, top_k: topK }, 'substitute');
 

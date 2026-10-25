@@ -61,7 +61,6 @@ type ObjectType = {
   href: string;
   label_en: string;
   label_ko: string;
-  count: string;
   color: string; // hex for inline style (matches Sidebar palette)
   icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
 };
