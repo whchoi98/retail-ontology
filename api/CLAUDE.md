@@ -29,7 +29,7 @@ HTTP surface for all thirteen scenarios (A–M) plus the knowledge-graph object 
 - **boto3 sessions**: `from api.aws_clients import session as boto_session` then `boto_session().client("ce", region_name="us-east-1")`.
 - **SSE events**: every streaming endpoint must yield `{"type": "<phase|delta|log|final|result>", "data": {...}}`. The web client `streamSSE<T>` consumes this shape generically.
 - **Bedrock model**: chat and insights both use `s.bedrock_chat_model_id` (Sonnet 5.5). Never silently downgrade to Haiku Lite. Build Converse kwargs with `converse_params(...)` from `api/aws_clients.py` — no `temperature`, no forced `toolChoice` (ADR-0014).
-- **Auth middleware**: defaults are fail-closed; return `JSONResponse` (never raise `HTTPException`) from `BaseHTTPMiddleware`, and run blocking I/O via `run_in_threadpool`.
+- **Auth middleware**: defaults are fail-closed; return `JSONResponse` (never raise `HTTPException`) from `BaseHTTPMiddleware`, and run blocking I/O via `run_in_threadpool`. Routers that touch AgentCore Memory take the actor from `request_actor_id(request, claimed)` — the verified `sub` when auth is enforced, never a client-supplied id.
 - **Guardrails**: input scrub via `guardrails.apply` for chat and search; output scrub for insights answer. Failure is non-fatal.
 - **Tool dispatch in agent.py**: tool calls are also recorded in `_TRACE_BUF` (in-process ring buffer for `/ops/trace`).
 
@@ -50,7 +50,7 @@ Three layers, fastest first:
 # 1. AST validation — single router (sub-second)
 python3 -c "import ast; ast.parse(open('api/routers/<file>.py').read())"
 
-# 2. Pytest offline suite (176 tests, <1s) — smoke imports, service units, Bedrock request contract, ontology registry, API integration with mocked services
+# 2. Pytest offline suite (179 tests, <1s) — smoke imports, service units, Bedrock request contract, ontology registry, API integration with mocked services
 pytest tests -q
 
 # 3. Live wow-query eval against deployed CloudFront (target ≥85%, sys.exit(1) below)

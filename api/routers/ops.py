@@ -18,11 +18,12 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from api.aws_clients import bedrock_agentcore, session as boto_session
 from api.config import get_settings
+from api.middleware_auth import request_actor_id
 from api.services import agent as agent_svc, memory as memory_svc, neptune, search as search_svc
 
 router = APIRouter(tags=["ops"])
@@ -141,18 +142,22 @@ class MemorySnapshot(BaseModel):
 
 @router.get("/ops/memory", response_model=MemorySnapshot)
 def memory_snapshot(
+    request: Request,
     session_id: Optional[str] = None,
     actor_id: str = Query("anonymous", min_length=1, max_length=128),
     top_k: int = Query(30, ge=1, le=100),
 ) -> MemorySnapshot:
     """If `session_id` provided, list its short-term events. Otherwise return
     an empty snapshot keyed to the configured AgentCore Memory. Events are
-    stored per actor; the chat UI writes under the default "anonymous"."""
+    stored per actor; the chat UI writes under the default "anonymous".
+    With enforced auth the `actor_id` query is ignored in favour of the
+    caller's verified `sub` (`request_actor_id`)."""
     s = get_settings()
     if not session_id:
         return MemorySnapshot(memory_id=s.agentcore_memory_id, session_id=None, events=[])
+    actor = request_actor_id(request, actor_id)
     try:
-        events = memory_svc.list_events(session_id, actor_id=actor_id, top_k=top_k)
+        events = memory_svc.list_events(session_id, actor_id=actor, top_k=top_k)
     except Exception as e:  # noqa: BLE001
         logger.warning("memory list_events failed: %s", e)
         events = []

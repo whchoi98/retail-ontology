@@ -68,3 +68,47 @@ async def test_jwks_outage_is_503_not_500(client, monkeypatch):
         resp = await client.get("/api/ontology/schema", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 503
     assert resp.json()["detail"] == "auth backend unavailable"
+
+
+# ── Memory actor binding (request_actor_id) ─────────────────────────────────
+
+def _enforce_as(monkeypatch, sub: str):
+    """Enforced API auth with a token that verifies as `sub`."""
+    monkeypatch.setenv("DEMO_PUBLIC_MODE", "false")
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "ap-northeast-2_TEST")
+    monkeypatch.setenv("COGNITO_USER_POOL_CLIENT_ID", "testclient")
+    return patch("api.middleware_auth._verify_jwt", return_value={"sub": sub})
+
+
+_BEARER = {"Authorization": "Bearer verified-by-mock"}
+_MEMORY_QS = {"session_id": "sess-0001", "actor_id": "bob"}
+
+
+async def test_enforced_memory_snapshot_ignores_claimed_actor(client, monkeypatch):
+    with _enforce_as(monkeypatch, "alice"), \
+         patch("api.routers.ops.memory_svc.list_events", return_value=[]) as m:
+        resp = await client.get("/api/ops/memory", params=_MEMORY_QS, headers=_BEARER)
+    assert resp.status_code == 200
+    assert m.call_args.kwargs["actor_id"] == "alice"
+
+
+async def test_demo_mode_memory_snapshot_uses_claimed_actor(client):
+    with patch("api.routers.ops.memory_svc.list_events", return_value=[]) as m:
+        resp = await client.get("/api/ops/memory", params=_MEMORY_QS)
+    assert resp.status_code == 200
+    assert m.call_args.kwargs["actor_id"] == "bob"
+
+
+async def test_enforced_chat_binds_actor_to_verified_sub(client, monkeypatch):
+    seen = {}
+
+    def fake_stream(*, session_id, user_message, actor_id):
+        seen["actor_id"] = actor_id
+        yield {"type": "stop", "data": {"final": "ok"}}
+
+    body = {"session_id": "sess-0001", "message": "hi", "actor_id": "bob"}
+    with _enforce_as(monkeypatch, "alice"), \
+         patch("api.routers.chat.agent.converse_stream", side_effect=fake_stream):
+        resp = await client.post("/api/chat", json=body, headers=_BEARER)
+    assert resp.status_code == 200
+    assert seen["actor_id"] == "alice"

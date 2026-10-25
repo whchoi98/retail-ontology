@@ -5,10 +5,11 @@ import json
 import logging
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from api.middleware_auth import request_actor_id
 from api.services import agent
 
 router = APIRouter(tags=["chat"])
@@ -22,7 +23,9 @@ class ChatRequest(BaseModel):
 
 
 @router.post("/chat")
-def chat_endpoint(req: ChatRequest):
+def chat_endpoint(req: ChatRequest, request: Request):
+    actor_id = request_actor_id(request, req.actor_id)
+
     def frame(event_type: str, data: dict) -> str:
         return f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
@@ -31,7 +34,7 @@ def chat_endpoint(req: ChatRequest):
             for event in agent.converse_stream(
                 session_id=req.session_id,
                 user_message=req.message,
-                actor_id=req.actor_id or "anonymous",
+                actor_id=actor_id,
             ):
                 yield frame(event["type"], event["data"])
         except Exception as exc:  # noqa: BLE001

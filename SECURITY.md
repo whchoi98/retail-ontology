@@ -68,9 +68,13 @@ ALB 구간은 AWS 백본 + Origin Shield(선택)로 보호. 운영 단계는 ACM
 - Enforced API mode reads only `Authorization: Bearer`; the browser holds
   the tokens in cookies, so `DEMO_PUBLIC_MODE=false` alone would lock out
   the web UI.
-- `actor_id` for chat memory comes from the request body, not the verified
-  `sub` (recall itself is server-scoped to that value; the model can no
-  longer choose it).
+- In `DEMO_PUBLIC_MODE` the memory `actor_id` (`/api/chat` body,
+  `/api/ops/memory` query) is client-asserted: the API has no principal to
+  bind it to, so anyone past the edge who knows a `session_id` + `actor_id`
+  can read that session's events, and the operator console's `/ops/trace`
+  lists both by design. With enforced auth, `request_actor_id` replaces the
+  claim with the verified `sub`. Recall is server-scoped either way; the
+  model cannot choose the actor.
 
 **Migration to enforced API auth**:
 1. **OAuth hardening**: generate `state` + PKCE verifier in `/api/auth/login`
@@ -78,8 +82,9 @@ ALB 구간은 AWS 백본 + Origin Shield(선택)로 보호. 운영 단계는 ACM
    send `code_verifier` in `/api/auth/callback`.
 2. **API enforced auth**: accept the `id_token` cookie in
    `AuthMiddleware._extract_bearer` (or forward a Bearer header from
-   Next.js), derive `actor_id` from the verified `sub`, then set
-   `DEMO_PUBLIC_MODE=false`. `_verify_jwt` already does full RS256 + JWKS
+   Next.js), then set `DEMO_PUBLIC_MODE=false`. `actor_id` already follows
+   the verified `sub` once a principal exists
+   (`api/middleware_auth.request_actor_id`). `_verify_jwt` already does full RS256 + JWKS
    verification with PyJWT and returns 401 on failure.
 3. Add `token_use` checks (id vs access) on both layers.
 4. **Cognito user provisioning script**: `scripts/provision_cognito_users.sh`

@@ -162,3 +162,15 @@ def _extract_bearer(request: Request) -> Optional[str]:
     if auth.lower().startswith("bearer "):
         return auth[7:]
     return None
+
+
+def request_actor_id(request: Request, claimed: Optional[str]) -> str:
+    """AgentCore Memory actor for this request.
+
+    Enforced mode: the verified Cognito `sub` — a client-supplied id is
+    ignored, so one user cannot read or write another's memory namespace.
+    DEMO_PUBLIC_MODE: no principal exists at the API (the edge is the gate),
+    so the client's claim is used as-is (SECURITY.md §2 known gap).
+    """
+    user = getattr(request.state, "user", None) or {}
+    return user.get("sub") or claimed or "anonymous"

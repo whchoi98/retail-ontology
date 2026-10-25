@@ -97,7 +97,7 @@ python3 scripts/eval_wow_queries.py
 
 # Offline test surface (run before commit / pushed by CI)
 pip install -r api/requirements.txt -r requirements-dev.txt
-pytest tests -q                      # 176 tests: smoke, service units, Bedrock request contract, ontology registry, API integration
+pytest tests -q                      # 179 tests: smoke, service units, Bedrock request contract, ontology registry, API integration
 cd infra-cdk && npx jest --ci        # 21 tests: 6 stack snapshots + 15 deployed-state contracts
 python -m compileall -q api data scripts   # AST validation (also a CI job)
 ```

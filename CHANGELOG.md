@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Auth middleware defaults are fail-closed (`DEMO_PUBLIC_MODE`, `REQUIRE_ORIGIN_AUTH`); the demo task definition sets them explicitly. Bad tokens return 401 instead of 500; Secrets Manager / JWKS fetches moved off the event loop.
 - Next.js 14.2.15 → 14.2.35 (middleware auth bypass, RSC DoS fixes) and `images.unoptimized` (Image Optimization RCE advisories have no 14.x fix); jsPDF 2.5 → 4.2.1; transitive audit fixes. Web image on `node:24-alpine`.
 - PDF ingest: 10 MB cap via HEAD, `%PDF-` check, extracted IDs validated before MERGE.
+- Memory `actor_id` on `/api/chat` and `/api/ops/memory` follows the verified Cognito `sub` when API auth is enforced, so a client-supplied id cannot read another user's events. Demo mode keeps the client-asserted id (SECURITY.md §2).
 
 ### Fixed — API correctness (verified on a local Neo4j graph loaded by `data/load.py`)
 - Acquisition channel ROI was ~100× too low (kakao `sent` 173,535 vs 1,520; `cost` 27.3억 vs 2,500만) — row fan-out before `sum()`; per-campaign LTV deduped values instead of members.
@@ -296,6 +297,7 @@ Sidebar version bumped from `v0.1` → `v0.2.0`.
 - 인증 미들웨어 기본값 fail-closed (`DEMO_PUBLIC_MODE`, `REQUIRE_ORIGIN_AUTH`) — 데모 태스크 정의가 명시적으로 설정. 잘못된 토큰은 500이 아닌 401, Secrets Manager/JWKS 조회는 이벤트 루프 밖에서 실행.
 - Next.js 14.2.15 → 14.2.35 (middleware 인가 우회·RSC DoS 수정), `images.unoptimized` (Image Optimization RCE 권고는 14.x 수정본 없음), jsPDF 2.5 → 4.2.1, transitive 취약점 수정. web 이미지 `node:24-alpine`.
 - PDF 인제스트: HEAD로 10MB 상한, `%PDF-` 검사, MERGE 전 추출 ID 검증.
+- `/api/chat`·`/api/ops/memory`의 메모리 `actor_id`는 API 인증이 enforced일 때 검증된 Cognito `sub`를 사용합니다. 클라이언트가 보낸 ID로 다른 사용자의 이벤트를 읽을 수 없습니다. 데모 모드에서는 클라이언트가 보낸 ID를 그대로 사용합니다 (SECURITY.md §2).
 
 ### 수정 — API 정확성 (레포 로더로 적재한 로컬 Neo4j 그래프에서 검증)
 - Acquisition 채널 ROI 약 100배 과소 (kakao 발송 173,535 → 1,520, 비용 27.3억 → 2,500만) — `sum()` 전 행 증폭, 캠페인 LTV는 회원이 아닌 값 기준 중복 제거였음.
