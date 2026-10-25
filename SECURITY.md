@@ -45,36 +45,43 @@ ALB 구간은 AWS 백본 + Origin Shield(선택)로 보호. 운영 단계는 ACM
    - `ComputeStack`: add 443 listener with the seoul ACM cert; redirect 80→443.
 5. Set `REQUIRE_ORIGIN_AUTH=true` permanently to keep the layered defense.
 
-## 2. Lambda@Edge auth is no-op + API auth opt-out by default
+## 2. Edge-only user auth; API runs in demo public mode
 
-**Current**: `experimental.EdgeFunction` returns the request unchanged.
-API `AuthMiddleware` runs but defaults to `DEMO_PUBLIC_MODE=true`, which
-bypasses the JWT check.
+**Current** (code reconciled with the deployed stacks on 2026-10-24, ADR-0015):
+- **Lambda@Edge** (`nodejs24.x`) gates every path except the OAuth
+  round-trip (`/api/auth/callback`, `/api/auth/logout`), `/_next/static/`,
+  `/favicon*` and `/api/health-web`. It verifies the `id_token` /
+  `access_token` cookie: RS256 signature against the pool JWKS (cached 1h,
+  `alg` pinned), `iss`, `aud`/`client_id`, `exp`/`nbf`. Misses get a 302 to
+  the Cognito Hosted UI. Pool and client IDs are literals (ADR-0003).
+- **API `AuthMiddleware`** defaults are fail-closed (`DEMO_PUBLIC_MODE`
+  and `REQUIRE_ORIGIN_AUTH` must be set explicitly to relax them). The demo
+  task definition sets `DEMO_PUBLIC_MODE=true` (no second JWT check at the
+  API — the edge is the gate) and `REQUIRE_ORIGIN_AUTH=true`.
 
 **Spec reference**: § 6.1 — *"admin-managed users (`lotte@demo`,
 `shinsegae@demo` 등), self-signup off, 그룹: `shopper`/`md`/`admin`"*
 
-**Why it's bypassed in the demo**:
-- The demo is invitation-only with a known URL — public access is
-  acceptable for the 30–60 minute live demo session.
-- Cognito Hosted UI is deployed and ready (`UserPoolId`,
-  `UserPoolClientId`, `UserPoolDomain` outputs from EdgeStack).
-- The app does not store user-identifying data — synthetic personas only.
-- Wiring full auth before basic data flow is verified inverts the
-  ROI: auth without working scenarios is no demo.
+**Known gaps** (open):
+- No OAuth `state` / PKCE on `/api/auth/login`, the edge redirect or
+  `/api/auth/callback` → login CSRF / code injection is possible.
+- Enforced API mode reads only `Authorization: Bearer`; the browser holds
+  the tokens in cookies, so `DEMO_PUBLIC_MODE=false` alone would lock out
+  the web UI.
+- `actor_id` for chat memory comes from the request body, not the verified
+  `sub` (recall itself is server-scoped to that value; the model can no
+  longer choose it).
 
-**Migration to enforced auth (1–2 hour follow-up)**:
-1. **Lambda@Edge JWT validation**: replace the inline pass-through in
-   `lib/edge-stack.ts` with the `cognito-at-edge` npm package implementation
-   (~50 lines). Bake the User Pool ID + Client ID at synth time via
-   string replacement in the inline code (Lambda@Edge has no env vars).
-2. **API enforced auth**: set ECS task env `DEMO_PUBLIC_MODE=false`.
-   Force-new-deployment picks it up. `AuthMiddleware._verify_jwt` then
-   rejects all unauthenticated requests except `/healthz`.
-3. **Strengthen JWT verification**: current code does structural checks +
-   kid match (sufficient with edge JWT validation in front). Production
-   should use `python-jose` for full RS256 signature verification using
-   the JWKS public key. ~10 LOC change in `_verify_jwt`.
+**Migration to enforced API auth**:
+1. **OAuth hardening**: generate `state` + PKCE verifier in `/api/auth/login`
+   and the edge redirect (short-lived HttpOnly cookies), verify `state` and
+   send `code_verifier` in `/api/auth/callback`.
+2. **API enforced auth**: accept the `id_token` cookie in
+   `AuthMiddleware._extract_bearer` (or forward a Bearer header from
+   Next.js), derive `actor_id` from the verified `sub`, then set
+   `DEMO_PUBLIC_MODE=false`. `_verify_jwt` already does full RS256 + JWKS
+   verification with PyJWT and returns 401 on failure.
+3. Add `token_use` checks (id vs access) on both layers.
 4. **Cognito user provisioning script**: `scripts/provision_cognito_users.sh`
    creates `lotte@demo`, `shinsegae@demo`, etc. with temporary passwords,
    adding to `shopper` / `md` groups for scenario routing.
@@ -99,15 +106,41 @@ All four items are tracked in spec § 10/§ 11.2 and are blocked on
 nothing technical — they're ~1 hour of CDK work and were deprioritized
 behind getting the wow scenarios working end-to-end.
 
+## 4. API task role and Cognito client scope (as deployed)
+
+These match the live stacks (restored into code on 2026-10-24, ADR-0015);
+they are listed because they are broader than a production baseline.
+
+- **Bedrock invoke** (`BedrockInvokeModels`): foundation-model ARNs are
+  limited to `anthropic.claude-*`, `cohere.embed-*`, `cohere.rerank-*`,
+  but inference profiles are `inference-profile/*` in any region, both
+  account-scoped and AWS-owned (`arn:aws:bedrock:*::inference-profile/*`),
+  because `global.*` system profiles route across regions. Narrowing to
+  `inference-profile/global.anthropic.*` + `global.cohere.*` is possible.
+- **AgentCore Code Interpreter** (`AgentCoreCodeInterpreter`): Start/Stop/
+  Invoke/Get/List session on `Resource: *` — the AWS-managed interpreter
+  (`aws.codeinterpreter.v1`) has no account-scoped ARN to pin.
+- **Guardrail log read** (`OpsGuardrailLogRead`): `logs:FilterLogEvents` /
+  `GetLogEvents` on `/aws/ecs/<project>-<env>/*` only (the API's own logs,
+  for `/api/ops/guardrail`).
+- **Neptune write/delete from the web-facing API role**: needed by the
+  loader, which runs with the API task role. Production fix: a separate
+  loader task role.
+- **Cognito `ALLOW_USER_PASSWORD_AUTH`** on the app client: enabled out of
+  band for CLI `initiate-auth` testing; nothing in the repo uses it. Set
+  `authFlows.userPassword: false` in `edge-stack.ts` to drop it.
+
 ## Decision log
 
 | # | Issue | Severity (Kiro) | Demo posture | Migration trigger |
 |---|---|---|---|---|
 | 1 | CF↔ALB plaintext | HIGH | Accepted, prefix-list-only SG + optional X-Origin-Auth | Custom domain assigned |
-| 2 | Edge auth no-op | HIGH | Accepted, demo is private URL | Real users / public exposure |
-| 3 | API auth bypass | HIGH | Opt-in via `DEMO_PUBLIC_MODE=false` | Cognito users provisioned |
+| 2 | Edge auth (RS256 cookie verification); no OAuth `state`/PKCE | MED | Edge verification live; login CSRF accepted for demo | Real users / public exposure |
+| 3 | API JWT check off (`DEMO_PUBLIC_MODE=true` set explicitly; app default is fail-closed) | MED | Edge is the user gate | Cognito users provisioned + cookie support in middleware |
 | 4 | Logs AWS-managed key | MED | Accepted, encryption still active | Production deployment |
 | 5 | No CT data events | MED | Accepted, deferred | Compliance audit requirement |
 | 6 | No ALB access logs | MED | Accepted, deferred | Forensics need |
+| 7 | Task-role wildcards (inference profiles, Code Interpreter `*`, loader write access) | LOW | Accepted, see § 4 | Production deployment |
+| 8 | Cognito `ALLOW_USER_PASSWORD_AUTH` | LOW | Accepted (testing convenience) | Real users |
 
 Tracked: `~/.claude/projects/.../memory/agentcore_gotchas.md` and this file.

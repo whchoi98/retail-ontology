@@ -57,6 +57,8 @@ docker push $AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/ontology-retail-de
 
 ## 5. Register SHA-pinned task definition (avoids `:latest` cache)
 
+> **Relationship to `cdk deploy`.** The revision registered here is invisible to CloudFormation, which still tracks the CDK-created revision. Any later `cdk deploy` that replaces `ApiTaskDef` / `WebTaskDef` points the service back at a CFN revision using the CDK env block and `:latest` — so (a) keep every env change in `infra-cdk/lib/compute-stack.ts`, never only in a hand-registered revision, and (b) deploy infra with the running tag pinned: `npx cdk deploy OntologyRetailCompute -c ontology:apiImageTag=$TAG -c ontology:webImageTag=$TAG` (ADR-0015).
+
 For each service that changed (api / web), pull the active task definition, replace the container image, and register a new revision. The api section below is the pattern; the web section is identical with the names swapped.
 
 ```bash

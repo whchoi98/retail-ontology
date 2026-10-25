@@ -289,13 +289,42 @@ export class ObservabilityStack extends Stack {
     // post-deploy via:
     //   aws bedrock put-model-invocation-logging-configuration \
     //     --logging-config s3Config={bucketName=...,keyPrefix=bedrock/}
-    new cloudtrail.Trail(this, 'BedrockTrail', {
-      trailName: `${namePrefix}-bedrock`,
-      bucket: trailBucket,
+    //
+    // L1 CfnTrail + manual bucket policy, not the L2 `cloudtrail.Trail`:
+    // the L2 emits an empty EventSelectors array that CloudTrail rejects.
+    // Switching to L2 also changes the logical ID (BedrockTrail →
+    // BedrockTrail8BD0F6A3) and would replace the live trail.
+    // @see ADR-0002
+    const trailName = `${namePrefix}-bedrock`;
+    const trailArn = `arn:aws:cloudtrail:${this.region}:${this.account}:trail/${trailName}`;
+    trailBucket.addToResourcePolicy(new iam.PolicyStatement({
+      sid: 'AWSCloudTrailAclCheck',
+      principals: [new iam.ServicePrincipal('cloudtrail.amazonaws.com')],
+      actions: ['s3:GetBucketAcl'],
+      resources: [trailBucket.bucketArn],
+      conditions: { StringEquals: { 'aws:SourceArn': trailArn } },
+    }));
+    trailBucket.addToResourcePolicy(new iam.PolicyStatement({
+      sid: 'AWSCloudTrailWrite',
+      principals: [new iam.ServicePrincipal('cloudtrail.amazonaws.com')],
+      actions: ['s3:PutObject'],
+      resources: [`${trailBucket.bucketArn}/AWSLogs/${this.account}/*`],
+      conditions: {
+        StringEquals: {
+          's3:x-amz-acl': 'bucket-owner-full-control',
+          'aws:SourceArn': trailArn,
+        },
+      },
+    }));
+    const trail = new cloudtrail.CfnTrail(this, 'BedrockTrail', {
+      trailName,
+      s3BucketName: trailBucket.bucketName,
+      isLogging: true,
       includeGlobalServiceEvents: false,
       isMultiRegionTrail: false,
-      sendToCloudWatchLogs: false,
+      enableLogFileValidation: true,
     });
+    trail.addDependency(trailBucket.policy!.node.defaultChild as s3.CfnBucketPolicy);
 
     // -------------------------------------------------------------------
     // 7. Cost Anomaly Detection (spec § 11.2)

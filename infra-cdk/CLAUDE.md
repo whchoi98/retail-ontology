@@ -10,7 +10,7 @@ All infrastructure for the demo, organized as six CDK stacks. Targets `ap-northe
 - `data-stack.ts` — Neptune cluster, OpenSearch Serverless collection, Aurora Serverless v2, S3 buckets (raw-docs, uploads, synthetic-data, ontology-snapshots), KMS keys.
 - `compute-stack.ts` — ECS cluster, api/web Fargate services, ALB (HTTP-80), ECR repos, IAM task roles, CloudWatch log groups.
 - `ai-stack.ts` — Bedrock Guardrails, Knowledge Base, AgentCore Memory store (`AwsCustomResource` because Memory has no native CFN type).
-- `edge-stack.ts` — CloudFront distribution, Lambda@Edge auth function (`experimental.EdgeFunction`), Cognito user pool + client + domain.
+- `edge-stack.ts` — CloudFront distribution (custom domain alias + ACM cert from `ontology:customDomain` / `ontology:customDomainCertId` context), Lambda@Edge auth function (`experimental.EdgeFunction`, `nodejs24.x`, RS256 + JWKS + iss/aud verification of the Cognito cookie), Cognito user pool + client + domain, SSM parameters ComputeStack reads (`/<project>/<env>/cognito/*`, `/edge/public-domain`).
 - `observability-stack.ts` — CloudTrail (management events only), CloudWatch alarms, Cost Anomaly subscription on `Default-Services-Monitor`.
 
 ## Conventions
@@ -30,6 +30,13 @@ cd infra-cdk
 # Initial bootstrap (per-account, per-region)
 npx cdk bootstrap aws://<account-id>/ap-northeast-2
 npx cdk bootstrap aws://<account-id>/us-east-1   # for Lambda@Edge
+
+# Fresh account / DR rebuild only: ComputeStack reads the Cognito + public-domain
+# SSM parameters that EdgeStack creates, and EdgeStack depends on Compute's ALB.
+# Seed the three parameters first (any placeholder), deploy, then redeploy Compute
+# once Edge has written the real values:
+#   aws ssm put-parameter --type String --overwrite --name /ontology-retail/dev/cognito/user-pool-id --value bootstrap
+#   (same for /cognito/user-pool-client-id and /edge/public-domain)
 
 # Synth all stacks
 npx cdk synth
@@ -56,7 +63,11 @@ cd infra-cdk && npx jest -u
 
 Snapshot file at `test/__snapshots__/stacks.test.ts.snap` (~7700 lines, auto-generated). Test setup mirrors `bin/app.ts` exactly with deterministic test context (account `000000000000`, no `importVpcId`). When adding a new stack: add an instantiation block in `test/stacks.test.ts` and a corresponding `test()` block, then run with `-u` to commit the new snapshot.
 
-CI runs `npx cdk synth --quiet --all` followed by `npx jest --ci` in the `cdk-synth` job (`.github/workflows/ci.yml`). Both gate the PR.
+CI runs `npx cdk synth --quiet --all` followed by `npx jest --ci` in the `cdk-synth` job (`.github/workflows/ci.yml`). Both gate the PR. CI has no AWS credentials, so it first copies `test/ci.context.json` (VPC + AZ lookup results for account `000000000000`, fake subnet IDs) over `cdk.context.json`.
+
+The `deployed-state contracts` block in `test/stacks.test.ts` asserts what production depends on (API env incl. required `PUBLIC_DOMAIN`, IAM statements, L1 CloudTrail, custom-domain alias, SSM handoff, RS256 edge verification on a supported runtime). Snapshots once came from an uncommitted tree and hid a drift that would have broken the live API (ADR-0015) — extend the contracts rather than relying on `jest -u`.
+
+Before any deploy: `npx cdk diff --no-change-set` (read-only; no change set is created) against the live stacks, and pin images with `-c ontology:apiImageTag=<sha-tag> -c ontology:webImageTag=<sha-tag>` when a task definition will be replaced.
 
 ## Adding a new resource
 

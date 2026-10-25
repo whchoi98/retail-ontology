@@ -15,6 +15,8 @@ import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as acm from 'aws-cdk-lib/aws-certificatemanager';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 
 export interface EdgeStackProps extends StackProps {
   readonly projectName: string;
@@ -25,6 +27,12 @@ export interface EdgeStackProps extends StackProps {
    *  API enforces this header — defense-in-depth even though CF↔ALB is HTTP.
    *  Resolved via Secrets Manager dynamic ref at deploy time. */
   readonly originAuthSecret: secretsmanager.ISecret;
+  /** Viewer-facing alias (e.g. retail-ontology.whchoi.net). Route53 lives
+   *  outside this app; only the CloudFront alias + Cognito URLs are managed. */
+  readonly customDomain?: string;
+  /** ACM certificate UUID in us-east-1 for customDomain. The ARN is built
+   *  with this stack's account so no account ID is committed. */
+  readonly customDomainCertId?: string;
 }
 
 export class EdgeStack extends Stack {
@@ -36,7 +44,10 @@ export class EdgeStack extends Stack {
   constructor(scope: Construct, id: string, props: EdgeStackProps) {
     super(scope, id, props);
 
-    const { projectName, envName, alb, originAuthSecret } = props;
+    const { projectName, envName, alb, originAuthSecret, customDomain, customDomainCertId } = props;
+    if (customDomain && !customDomainCertId) {
+      throw new Error('customDomain requires customDomainCertId (ACM cert in us-east-1)');
+    }
     const isProd = envName === 'prod';
     const removalPolicy = isProd ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY;
     const namePrefix = `${projectName}-${envName}`;
@@ -84,37 +95,49 @@ export class EdgeStack extends Stack {
 
     // -------------------------------------------------------------------
     // 2. Lambda@Edge (us-east-1, cross-region via experimental.EdgeFunction)
-    //    Scaffold pass-through. Replace inline code with cognito-at-edge
-    //    npm package for production JWT validation against Cognito JWKS.
+    //    Cookie auth gate: verifies the Cognito id/access token (RS256
+    //    signature against the pool JWKS, iss, aud/client_id, exp/nbf) and
+    //    302s to the Hosted UI on miss. The API re-verifies independently
+    //    (api/middleware_auth.py) when DEMO_PUBLIC_MODE is off.
+    //
+    //    Lambda@Edge has no env vars and experimental.EdgeFunction drops
+    //    crossRegionReferences, so pool/client IDs are literal strings
+    //    baked at synth (CDK tokens here would also form a cycle:
+    //    client → distribution → this function). The *Configured outputs
+    //    below exist so drift against the real IDs is visible.
+    //    @see ADR-0003
     // -------------------------------------------------------------------
-    // Lambda@Edge: cookie-based auth check + 302 redirect to Cognito
-    // Hosted UI on miss. Config (User Pool, Client, Domain) baked at synth
-    // time via string substitution since Lambda@Edge has no env vars.
-    // Structural JWT check only (exp + format) — full RS256 verification
-    // happens in the API layer (api/middleware_auth.py). This is "auth at
-    // edge" for the user flow; data-plane safety is the API's job.
+    const userPoolIdLiteral = 'ap-northeast-2_RcjIQPFSz';
+    const userPoolClientIdLiteral = '1tnhln5rbcpq4t2c7el9lvords';
     const cognitoDomain = `${projectName}-${envName}-${this.account}.auth.${this.region}.amazoncognito.com`;
-    // Hardcoded known client ID — Lambda@Edge can't have env vars or CDK
-    // tokens at synth time (forward-ref to userPoolClient that depends on
-    // distribution that depends on this lambda → cycle). Update if pool
-    // recreated. Stable across redeploys of this stack alone.
-    // Public asset paths bypass auth (favicon, fonts, _next static).
-    // Public paths bypass the auth gate entirely. Match mfg-ontology's
-    // pattern: ONLY OAuth round-trip endpoints are public; the root path
-    // ("/") MUST trigger Cognito redirect on cold visit so unauthenticated
-    // users land on Hosted UI rather than seeing the un-authed shell.
-    // _next/* is also bypassed (Next.js static assets — required for the
-    // Cognito redirect target page itself to render after login).
+    const issuer = `https://cognito-idp.${this.region}.amazonaws.com/${userPoolIdLiteral}`;
+    // Public paths: only the OAuth round-trip endpoints, Next.js static
+    // assets (/_next/static only — /_next/image stays behind auth) and the
+    // web health probe. The root path "/" is NOT public, so
+    // a cold visit lands on the Hosted UI rather than an un-authed shell.
+    // API paths are anchored exactly — a bare prefix like /^\/api\/health/
+    // would also let /api/healthXYZ through.
     const edgeFnCode = `
 'use strict';
+const https = require('https');
+const crypto = require('crypto');
+
 const COGNITO_DOMAIN = ${JSON.stringify(cognitoDomain)};
+const CLIENT_ID = ${JSON.stringify(userPoolClientIdLiteral)};
+const ISSUER = ${JSON.stringify(issuer)};
+const JWKS_URI = ISSUER + '/.well-known/jwks.json';
+
 const PUBLIC_PATHS = [
-  /^\\/api\\/auth\\/callback/,
-  /^\\/api\\/auth\\/logout/,
-  /^\\/_next\\//,
+  /^\\/api\\/auth\\/(?:callback|logout)$/,
+  /^\\/api\\/health-web$/,
+  /^\\/_next\\/static\\//,
   /^\\/favicon/,
-  /^\\/api\\/health/,
 ];
+
+// JWKS cache per warm instance; 1h TTL matches Cognito key rotation cadence.
+let jwksCache = null;
+let jwksCacheTime = 0;
+const JWKS_TTL_MS = 3600 * 1000;
 
 function readCookie(headers, name) {
   const list = headers['cookie'] || [];
@@ -129,12 +152,77 @@ function readCookie(headers, name) {
 
 function isPublic(uri) { return PUBLIC_PATHS.some(rx => rx.test(uri)); }
 
-function isJwtValid(token) {
-  if (!token || token.split('.').length !== 3) return false;
+function b64urlToBuf(s) {
+  s = s.replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  return Buffer.from(s, 'base64');
+}
+
+function fetchJwks() {
+  return new Promise((resolve, reject) => {
+    const req = https.get(JWKS_URI, { timeout: 3000 }, (res) => {
+      if (res.statusCode !== 200) return reject(new Error('jwks status ' + res.statusCode));
+      let body = '';
+      res.on('data', (c) => body += c);
+      res.on('end', () => {
+        try { resolve(JSON.parse(body)); } catch (e) { reject(e); }
+      });
+    });
+    req.on('timeout', () => { req.destroy(new Error('jwks timeout')); });
+    req.on('error', reject);
+  });
+}
+
+async function getJwks() {
+  const now = Date.now();
+  if (jwksCache && (now - jwksCacheTime) < JWKS_TTL_MS) return jwksCache;
+  const fresh = await fetchJwks();
+  jwksCache = fresh;
+  jwksCacheTime = now;
+  return fresh;
+}
+
+async function verifyJwt(token) {
+  if (!token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  let header, payload;
   try {
-    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
-    return typeof payload.exp === 'number' && payload.exp > Math.floor(Date.now() / 1000);
+    header = JSON.parse(b64urlToBuf(parts[0]).toString('utf8'));
+    payload = JSON.parse(b64urlToBuf(parts[1]).toString('utf8'));
   } catch { return false; }
+
+  // Algorithm pinning: reject 'none' and HS256 spoofing attempts
+  if (header.alg !== 'RS256') return false;
+
+  const now = Math.floor(Date.now() / 1000);
+  if (typeof payload.exp !== 'number' || payload.exp <= now) return false;
+  if (typeof payload.nbf === 'number' && payload.nbf > now) return false;
+
+  if (payload.iss !== ISSUER) return false;
+
+  // Cognito access tokens carry 'client_id'; id tokens carry 'aud'
+  const aud = payload.client_id || payload.aud;
+  if (Array.isArray(aud)) {
+    if (!aud.includes(CLIENT_ID)) return false;
+  } else if (aud !== CLIENT_ID) {
+    return false;
+  }
+
+  let jwks;
+  try { jwks = await getJwks(); } catch { return false; }
+  if (!jwks || !Array.isArray(jwks.keys)) return false;
+  const jwk = jwks.keys.find((k) => k.kid === header.kid);
+  if (!jwk) return false;
+
+  let publicKey;
+  try {
+    publicKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+  } catch { return false; }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(parts[0] + '.' + parts[1]);
+  return verifier.verify(publicKey, b64urlToBuf(parts[2]));
 }
 
 exports.handler = async (event) => {
@@ -142,12 +230,14 @@ exports.handler = async (event) => {
   if (isPublic(request.uri)) return request;
   const idToken = readCookie(request.headers, 'id_token');
   const accessToken = readCookie(request.headers, 'access_token');
-  if (isJwtValid(idToken) || isJwtValid(accessToken)) return request;
+  const idValid = await verifyJwt(idToken);
+  const accessValid = idValid ? false : await verifyJwt(accessToken);
+  if (idValid || accessValid) return request;
   const host = (request.headers.host || [{ value: '' }])[0].value;
   const redirectUri = encodeURIComponent('https://' + host + '/api/auth/callback');
   const loginUrl = 'https://' + COGNITO_DOMAIN + '/oauth2/authorize'
     + '?response_type=code&scope=openid+email+profile'
-    + '&client_id=1tnhln5rbcpq4t2c7el9lvords'
+    + '&client_id=' + CLIENT_ID
     + '&redirect_uri=' + redirectUri;
   return {
     status: '302', statusDescription: 'Found',
@@ -157,7 +247,9 @@ exports.handler = async (event) => {
 `.trim();
 
     const authEdgeFn = new cfExperimental.EdgeFunction(this, 'AuthEdgeFn', {
-      runtime: lambda.Runtime.NODEJS_20_X,
+      // Lambda@Edge refuses create/update on deprecated runtimes (Node 20
+      // was deprecated 2026-04-30), so any edge code change needs a live one.
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       timeout: Duration.seconds(5),
       memorySize: 128,
@@ -215,9 +307,18 @@ exports.handler = async (event) => {
       },
       priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
       enableLogging: false,
-      // Custom domain + ACM cert (us-east-1) deferred per spec § 16.
+      ...(customDomain && customDomainCertId ? {
+        domainNames: [customDomain],
+        certificate: acm.Certificate.fromCertificateArn(
+          this, 'CustomDomainCert',
+          `arn:aws:acm:us-east-1:${this.account}:certificate/${customDomainCertId}`,
+        ),
+        minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021,
+      } : {}),
     });
     this.distribution = distribution;
+
+    const viewerHosts = [distribution.domainName, ...(customDomain ? [customDomain] : [])];
 
     // -------------------------------------------------------------------
     // 4. Cognito User Pool Client (PKCE OAuth code flow against Hosted UI)
@@ -226,12 +327,15 @@ exports.handler = async (event) => {
     this.userPoolClient = userPool.addClient('AppClient', {
       userPoolClientName: `${namePrefix}-app-client`,
       generateSecret: false,
-      authFlows: { userSrp: true, userPassword: false },
+      // userPassword mirrors the live client (enabled out-of-band for CLI
+      // `initiate-auth` testing). Nothing in this repo depends on it —
+      // set false to drop USER_PASSWORD_AUTH on the next deploy.
+      authFlows: { userSrp: true, userPassword: true },
       oAuth: {
         flows: { authorizationCodeGrant: true },
         scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL, cognito.OAuthScope.PROFILE],
-        callbackUrls: [`https://${distribution.domainName}/api/auth/callback`],
-        logoutUrls: [`https://${distribution.domainName}/`],
+        callbackUrls: viewerHosts.map((h) => `https://${h}/api/auth/callback`),
+        logoutUrls: viewerHosts.map((h) => `https://${h}/`),
       },
       preventUserExistenceErrors: true,
       accessTokenValidity: Duration.minutes(60),
@@ -265,6 +369,37 @@ exports.handler = async (event) => {
     });
     new CfnOutput(this, 'CognitoHostedUiUrl', {
       value: `https://${this.userPoolDomain.domainName}.auth.${this.region}.amazoncognito.com/oauth2/authorize`,
+    });
+    // ADR-0003 drift check: the *Configured values must equal UserPoolId /
+    // UserPoolClientId above. If the pool is ever recreated, update the
+    // literals in the edge function source.
+    new CfnOutput(this, 'UserPoolIdConfigured', {
+      value: userPoolIdLiteral,
+      description: 'User Pool ID baked into Lambda@Edge code — must equal UserPoolId output below',
+    });
+    new CfnOutput(this, 'ClientIdConfigured', {
+      value: userPoolClientIdLiteral,
+      description: 'Client ID baked into Lambda@Edge code — must equal UserPoolClientId output below',
+    });
+
+    // -------------------------------------------------------------------
+    // 6. SSM handoff to ComputeStack (Edge depends on Compute's ALB, so the
+    //    API reads these by name instead of a cross-stack reference).
+    // -------------------------------------------------------------------
+    new ssm.StringParameter(this, 'UserPoolIdParam', {
+      parameterName: `/${projectName}/${envName}/cognito/user-pool-id`,
+      stringValue: userPool.userPoolId,
+      description: 'Cognito User Pool ID — consumed by ComputeStack API env',
+    });
+    new ssm.StringParameter(this, 'UserPoolClientIdParam', {
+      parameterName: `/${projectName}/${envName}/cognito/user-pool-client-id`,
+      stringValue: this.userPoolClient.userPoolClientId,
+      description: 'Cognito User Pool Client ID — consumed by ComputeStack API env',
+    });
+    new ssm.StringParameter(this, 'PublicDomainParam', {
+      parameterName: `/${projectName}/${envName}/edge/public-domain`,
+      stringValue: distribution.domainName,
+      description: 'CloudFront distribution domain — consumed by ComputeStack API for OAuth redirect_uri',
     });
   }
 }

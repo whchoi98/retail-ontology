@@ -8,8 +8,8 @@
  * Update workflow: run `npx jest -u` after intentional infrastructure changes
  * and review the snapshot diff in the PR.
  */
-import { App, Tags } from 'aws-cdk-lib';
-import { Template } from 'aws-cdk-lib/assertions';
+import { App, Stack, Tags } from 'aws-cdk-lib';
+import { Match, Template } from 'aws-cdk-lib/assertions';
 
 import { NetworkStack } from '../lib/network-stack';
 import { DataStack } from '../lib/data-stack';
@@ -28,6 +28,8 @@ describe('CDK stack synthesis', () => {
   const edgeEnv = { account, region: edgeRegion };
   const stackPrefix = 'OntologyRetail';
   const baseProps = { projectName, envName };
+  const customDomain = 'retail-ontology.whchoi.net';
+  const customDomainCertId = '00000000-0000-0000-0000-000000000000';
 
   let network: NetworkStack;
   let data: DataStack;
@@ -35,9 +37,10 @@ describe('CDK stack synthesis', () => {
   let compute: ComputeStack;
   let edge: EdgeStack;
   let observability: ObservabilityStack;
+  let app: App;
 
   beforeAll(() => {
-    const app = new App();
+    app = new App();
 
     network = new NetworkStack(app, `${stackPrefix}Network`, {
       ...baseProps,
@@ -89,6 +92,7 @@ describe('CDK stack synthesis', () => {
       uploadsBucket: data.uploadsBucket,
       syntheticDataBucket: data.syntheticDataBucket,
       originAuthSecret: data.originAuthSecret,
+      customDomain,
     });
     compute.addDependency(network);
     compute.addDependency(data);
@@ -100,6 +104,8 @@ describe('CDK stack synthesis', () => {
       edgeEnv,
       alb: compute.alb,
       originAuthSecret: data.originAuthSecret,
+      customDomain,
+      customDomainCertId,
       crossRegionReferences: true,
     });
     edge.addDependency(compute);
@@ -155,5 +161,82 @@ describe('CDK stack synthesis', () => {
   test('ObservabilityStack synthesizes', () => {
     const t = Template.fromStack(observability);
     expect(t.toJSON()).toMatchSnapshot();
+  });
+
+  // Contracts with the deployed environment. The snapshots once came from an
+  // uncommitted tree, so the committed code silently lost env vars and IAM the
+  // live API needed (PUBLIC_DOMAIN is a required env — the API fails to
+  // import without it). These pin the load-bearing pieces independently of
+  // `jest -u`.
+  describe('deployed-state contracts', () => {
+    const apiEnvHas = (entry: Record<string, unknown>) =>
+      Template.fromStack(compute).hasResourceProperties('AWS::ECS::TaskDefinition', {
+        ContainerDefinitions: Match.arrayWith([Match.objectLike({
+          Name: 'api',
+          Environment: Match.arrayWith([Match.objectLike(entry)]),
+        })]),
+      });
+
+    test.each([
+      'COGNITO_USER_POOL_ID', 'COGNITO_USER_POOL_CLIENT_ID', 'ORIGIN_AUTH_SECRET_ARN', 'AGENTCORE_MEMORY_ID',
+    ])('API task env defines %s', (name) => apiEnvHas({ Name: name }));
+
+    test('API task env pins domain, demo mode, origin auth and chat model', () => {
+      apiEnvHas({ Name: 'PUBLIC_DOMAIN', Value: customDomain });
+      apiEnvHas({ Name: 'DEMO_PUBLIC_MODE', Value: 'true' });
+      apiEnvHas({ Name: 'REQUIRE_ORIGIN_AUTH', Value: 'true' });
+      apiEnvHas({ Name: 'BEDROCK_CHAT_MODEL_ID', Value: 'global.anthropic.claude-sonnet-5-5' });
+    });
+
+    test.each(['AgentCoreCodeInterpreter', 'OpsGuardrailLogRead', 'BedrockInvokeModels'])(
+      'API task role keeps statement %s', (sid) => {
+        Template.fromStack(compute).hasResourceProperties('AWS::IAM::Policy', {
+          PolicyDocument: { Statement: Match.arrayWith([Match.objectLike({ Sid: sid })]) },
+        });
+      });
+
+    test('CloudTrail stays the L1 BedrockTrail resource (ADR-0002)', () => {
+      const resources = Template.fromStack(observability).toJSON().Resources;
+      expect(resources.BedrockTrail?.Type).toBe('AWS::CloudTrail::Trail');
+    });
+
+    test('Distribution serves the custom domain with a TLS 1.2 policy', () => {
+      Template.fromStack(edge).hasResourceProperties('AWS::CloudFront::Distribution', {
+        DistributionConfig: Match.objectLike({
+          Aliases: [customDomain],
+          ViewerCertificate: Match.objectLike({ MinimumProtocolVersion: 'TLSv1.2_2021' }),
+        }),
+      });
+    });
+
+    test('Cognito client allows both viewer hosts for OAuth callbacks', () => {
+      Template.fromStack(edge).hasResourceProperties('AWS::Cognito::UserPoolClient', {
+        CallbackURLs: Match.arrayWith([`https://${customDomain}/api/auth/callback`]),
+      });
+    });
+
+    test.each([
+      '/ontology-retail/test/cognito/user-pool-id',
+      '/ontology-retail/test/cognito/user-pool-client-id',
+      '/ontology-retail/test/edge/public-domain',
+    ])('EdgeStack publishes SSM parameter %s for ComputeStack', (name) => {
+      Template.fromStack(edge).hasResourceProperties('AWS::SSM::Parameter', { Name: name });
+    });
+
+    test('Lambda@Edge verifies RS256 signatures on a supported runtime', () => {
+      const edgeLambdaStack = app.node.children.find(
+        (c): c is Stack => c instanceof Stack && c.node.id.startsWith('edge-lambda-stack'),
+      );
+      expect(edgeLambdaStack).toBeDefined();
+      const fns = Template.fromStack(edgeLambdaStack!).findResources('AWS::Lambda::Function');
+      const [fn] = Object.values(fns) as { Properties: { Runtime: string; Code: { ZipFile: string } } }[];
+      expect(fn.Properties.Runtime).toBe('nodejs24.x');
+      const code = fn.Properties.Code.ZipFile;
+      expect(code).toContain("createVerify('RSA-SHA256')");
+      expect(code).toContain('payload.iss !== ISSUER');
+      // Root path must go through the auth gate (cold visit → Hosted UI).
+      expect(code).not.toContain('/^\\/$/');
+      expect(code).toContain('/^\\/_next\\/static\\//');
+    });
   });
 });

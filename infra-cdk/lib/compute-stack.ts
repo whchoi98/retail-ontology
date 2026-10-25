@@ -42,6 +42,15 @@ export interface ComputeStackProps extends StackProps {
   readonly syntheticDataBucket: s3.IBucket;
   /** Secrets Manager secret with the X-Origin-Auth-Token value. */
   readonly originAuthSecret: secretsmanager.ISecret;
+  /** Viewer-facing domain (EdgeStack alias). When set, the API builds its
+   *  OAuth redirect_uri from it instead of the *.cloudfront.net domain. */
+  readonly customDomain?: string;
+  /** ECR tags for the task definitions (default `latest`). Pin to the
+   *  SHA-tagged image (`-c ontology:apiImageTag=<sha>-<ts>`) for a
+   *  deterministic rollout — a task-def replacement otherwise rolls the
+   *  service to whatever `latest` points at. */
+  readonly apiImageTag?: string;
+  readonly webImageTag?: string;
 }
 
 export class ComputeStack extends Stack {
@@ -61,7 +70,8 @@ export class ComputeStack extends Stack {
       auroraSecret, neptuneCluster, openSearchCollection,
       knowledgeBaseId, guardrailId, guardrailVersion, agentCoreMemoryParameterName,
       s3Key, auroraKey, logsKey, rawDocsBucket, uploadsBucket, syntheticDataBucket,
-      originAuthSecret,
+      originAuthSecret, customDomain,
+      apiImageTag = 'latest', webImageTag = 'latest',
     } = props;
 
     const isProd = envName === 'prod';
@@ -170,12 +180,16 @@ export class ComputeStack extends Stack {
         `arn:aws:bedrock:${this.region}::foundation-model/cohere.embed-*`,
         `arn:aws:bedrock:${this.region}::foundation-model/cohere.rerank-*`,
         `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/*`,
+        // AWS-owned system profiles (e.g. global.anthropic.claude-sonnet-5-5)
+        // have no account segment in their ARN.
+        `arn:aws:bedrock:${this.region}::inference-profile/*`,
         // Cross-region / global inference profile backends — global.cohere.embed-v4
         // routes to multiple regions; need wildcard ARN.
         `arn:aws:bedrock:*::foundation-model/anthropic.claude-*`,
         `arn:aws:bedrock:*::foundation-model/cohere.embed-*`,
         `arn:aws:bedrock:*::foundation-model/cohere.rerank-*`,
         `arn:aws:bedrock:*:${this.account}:inference-profile/*`,
+        `arn:aws:bedrock:*::inference-profile/*`,
       ],
     }));
     apiTaskRole.addToPrincipalPolicy(new iam.PolicyStatement({
@@ -203,6 +217,20 @@ export class ComputeStack extends Stack {
         'bedrock-agentcore:GetMemoryRecord',
         'bedrock-agentcore:DeleteMemoryRecord',
         'bedrock-agentcore:GetMemory',
+      ],
+      resources: ['*'],
+    }));
+    apiTaskRole.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'AgentCoreCodeInterpreter',
+      // Chart rendering in the AWS-managed Code Interpreter sandbox
+      // (api/services/code_interpreter.py). The managed interpreter
+      // (aws.codeinterpreter.v1) has no account-scoped ARN to pin.
+      actions: [
+        'bedrock-agentcore:StartCodeInterpreterSession',
+        'bedrock-agentcore:StopCodeInterpreterSession',
+        'bedrock-agentcore:InvokeCodeInterpreter',
+        'bedrock-agentcore:GetCodeInterpreterSession',
+        'bedrock-agentcore:ListCodeInterpreterSessions',
       ],
       resources: ['*'],
     }));
@@ -268,6 +296,13 @@ export class ComputeStack extends Stack {
       actions: ['secretsmanager:GetSecretValue', 'secretsmanager:DescribeSecret'],
       resources: [originAuthSecret.secretArn],
     }));
+    apiTaskRole.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'OpsGuardrailLogRead',
+      // /api/ops/guardrail tails guardrail interventions from the API's
+      // own ECS log group.
+      actions: ['logs:FilterLogEvents', 'logs:GetLogEvents'],
+      resources: [`arn:aws:logs:${this.region}:${this.account}:log-group:/aws/ecs/${namePrefix}/*`],
+    }));
 
     // -------------------------------------------------------------------
     // 5. OS Serverless data access policy for api task role
@@ -320,7 +355,7 @@ export class ComputeStack extends Stack {
     });
     webTaskDef.addContainer('WebContainer', {
       containerName: 'web',
-      image: ecs.ContainerImage.fromEcrRepository(this.webRepo, 'latest'),
+      image: ecs.ContainerImage.fromEcrRepository(this.webRepo, webImageTag),
       portMappings: [{ containerPort: 3000, protocol: ecs.Protocol.TCP }],
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: 'web', logGroup: webLogGroup }),
       environment: {
@@ -340,11 +375,29 @@ export class ComputeStack extends Stack {
     });
     apiTaskDef.addContainer('ApiContainer', {
       containerName: 'api',
-      image: ecs.ContainerImage.fromEcrRepository(this.apiRepo, 'latest'),
+      image: ecs.ContainerImage.fromEcrRepository(this.apiRepo, apiImageTag),
       portMappings: [{ containerPort: 8000, protocol: ecs.Protocol.TCP }],
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: 'api', logGroup: apiLogGroup }),
       environment: {
         AWS_REGION: this.region,
+        ONTOLOGY_PROJECT: projectName,
+        ONTOLOGY_ENV: envName,
+        AWS_ACCOUNT_ID: this.account,
+        // Published by EdgeStack as SSM params (Edge depends on Compute's ALB,
+        // so a direct cross-stack reference would be a cycle).
+        COGNITO_USER_POOL_ID: ssm.StringParameter.valueForStringParameter(
+          this, `/${projectName}/${envName}/cognito/user-pool-id`,
+        ),
+        COGNITO_USER_POOL_CLIENT_ID: ssm.StringParameter.valueForStringParameter(
+          this, `/${projectName}/${envName}/cognito/user-pool-client-id`,
+        ),
+        // First host is the OAuth redirect_uri host (api/routers/auth.py).
+        PUBLIC_DOMAIN: customDomain ?? ssm.StringParameter.valueForStringParameter(
+          this, `/${projectName}/${envName}/edge/public-domain`,
+        ),
+        // Demo posture: JWT not enforced at the API (SECURITY.md §2).
+        // Set explicitly — the app default is fail-closed.
+        DEMO_PUBLIC_MODE: 'true',
         AURORA_SECRET_ARN: auroraSecret.secretArn,
         AURORA_DATABASE_NAME: 'ontology',
         NEPTUNE_ENDPOINT: neptuneCluster.attrEndpoint,
@@ -361,6 +414,8 @@ export class ComputeStack extends Stack {
         ),
         BEDROCK_RERANKER_INFERENCE_PROFILE_ARN:
           `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/cohere.rerank-v3`,
+        BEDROCK_CHAT_MODEL_ID: 'global.anthropic.claude-sonnet-5-5',
+        BEDROCK_CHAT_MODEL_ID_LITE: 'global.anthropic.claude-haiku-4-5-20251001-v1:0',
         RAW_DOCS_BUCKET: rawDocsBucket.bucketName,
         UPLOADS_BUCKET: uploadsBucket.bucketName,
         // Origin auth: API rejects requests without matching X-Origin-Auth-Token

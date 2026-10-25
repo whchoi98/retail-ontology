@@ -73,6 +73,9 @@
     "ontology:maxAzs": 2,
     "ontology:natGateways": 1,
     "ontology:importVpcId": "vpc-0dfa5610180dfa628",
+    "ontology:customDomain": "retail-ontology.whchoi.net",
+    "ontology:customDomainCertId": "7d53182a-2a2a-4225-a319-4f94030561b7",
+    "_comment_customDomain": "CloudFront alias + Cognito callback host. customDomainCertId is the ACM certificate UUID in us-east-1 (ARN built with the deploy account). Remove both to serve only the *.cloudfront.net domain.",
     "_comment_importVpcId": "Set to existing VPC ID to reuse (skips VPC creation, uses existing NAT GWs). Unset to create fresh 10.20.0.0/16 VPC (requires EIP quota for NAT)."
   }
 }

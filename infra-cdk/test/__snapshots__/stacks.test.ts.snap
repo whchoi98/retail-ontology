@@ -843,10 +843,6 @@ exports[`CDK stack synthesis ComputeStack synthesizes 1`] = `
       "Default": "/ontology-retail/test/cognito/user-pool-id",
       "Type": "AWS::SSM::Parameter::Value<String>",
     },
-    "SsmParameterValueontologyretailtestedgepublicdomainC96584B6F00A464EAD1953AFF4B05118Parameter": {
-      "Default": "/ontology-retail/test/edge/public-domain",
-      "Type": "AWS::SSM::Parameter::Value<String>",
-    },
   },
   "Resources": {
     "Alb16C2F182": {
@@ -1388,9 +1384,7 @@ exports[`CDK stack synthesis ComputeStack synthesizes 1`] = `
               },
               {
                 "Name": "PUBLIC_DOMAIN",
-                "Value": {
-                  "Ref": "SsmParameterValueontologyretailtestedgepublicdomainC96584B6F00A464EAD1953AFF4B05118Parameter",
-                },
+                "Value": "retail-ontology.whchoi.net",
               },
               {
                 "Name": "DEMO_PUBLIC_MODE",
@@ -1456,7 +1450,7 @@ exports[`CDK stack synthesis ComputeStack synthesizes 1`] = `
               },
               {
                 "Name": "BEDROCK_CHAT_MODEL_ID",
-                "Value": "global.anthropic.claude-sonnet-4-6",
+                "Value": "global.anthropic.claude-sonnet-5-5",
               },
               {
                 "Name": "BEDROCK_CHAT_MODEL_ID_LITE",
@@ -1657,12 +1651,12 @@ exports[`CDK stack synthesis ComputeStack synthesizes 1`] = `
                 "arn:aws:bedrock:ap-northeast-2::foundation-model/anthropic.claude-*",
                 "arn:aws:bedrock:ap-northeast-2::foundation-model/cohere.embed-*",
                 "arn:aws:bedrock:ap-northeast-2::foundation-model/cohere.rerank-*",
+                "arn:aws:bedrock:ap-northeast-2:000000000000:inference-profile/*",
+                "arn:aws:bedrock:ap-northeast-2::inference-profile/*",
                 "arn:aws:bedrock:*::foundation-model/anthropic.claude-*",
                 "arn:aws:bedrock:*::foundation-model/cohere.embed-*",
                 "arn:aws:bedrock:*::foundation-model/cohere.rerank-*",
-                "arn:aws:bedrock:ap-northeast-2:000000000000:inference-profile/*",
                 "arn:aws:bedrock:*:000000000000:inference-profile/*",
-                "arn:aws:bedrock:ap-northeast-2::inference-profile/*",
                 "arn:aws:bedrock:*::inference-profile/*",
               ],
               "Sid": "BedrockInvokeModels",
@@ -4649,7 +4643,7 @@ exports[`CDK stack synthesis EdgeStack synthesizes 1`] = `
       "DeletionPolicy": "Delete",
       "Properties": {
         "ParameterName": "/cdk/EdgeFunctionArn/ap-northeast-2/OntologyRetailEdge/AuthEdgeFn",
-        "RefreshToken": "AuthEdgeFnCurrentVersionEB66384E2ae07ce0ffd24dcd4cd150201d65c062",
+        "RefreshToken": "AuthEdgeFnCurrentVersionEB66384Ef8cc8b064eaf470c9851eee488f46792",
         "Region": "us-east-1",
         "ServiceToken": {
           "Fn::GetAtt": [
@@ -4736,6 +4730,9 @@ exports[`CDK stack synthesis EdgeStack synthesizes 1`] = `
     "Distribution830FAC52": {
       "Properties": {
         "DistributionConfig": {
+          "Aliases": [
+            "retail-ontology.whchoi.net",
+          ],
           "CacheBehaviors": [
             {
               "AllowedMethods": [
@@ -4832,6 +4829,11 @@ exports[`CDK stack synthesis EdgeStack synthesizes 1`] = `
             },
           ],
           "PriceClass": "PriceClass_200",
+          "ViewerCertificate": {
+            "AcmCertificateArn": "arn:aws:acm:us-east-1:000000000000:certificate/00000000-0000-0000-0000-000000000000",
+            "MinimumProtocolVersion": "TLSv1.2_2021",
+            "SslSupportMethod": "sni-only",
+          },
         },
         "Tags": [
           {
@@ -4993,10 +4995,12 @@ exports[`CDK stack synthesis EdgeStack synthesizes 1`] = `
               ],
             ],
           },
+          "https://retail-ontology.whchoi.net/api/auth/callback",
         ],
         "ClientName": "ontology-retail-test-app-client",
         "EnableTokenRevocation": true,
         "ExplicitAuthFlows": [
+          "ALLOW_USER_PASSWORD_AUTH",
           "ALLOW_USER_SRP_AUTH",
           "ALLOW_REFRESH_TOKEN_AUTH",
         ],
@@ -5018,6 +5022,7 @@ exports[`CDK stack synthesis EdgeStack synthesizes 1`] = `
               ],
             ],
           },
+          "https://retail-ontology.whchoi.net/",
         ],
         "PreventUserExistenceErrors": "ENABLED",
         "RefreshTokenValidity": 10080,
