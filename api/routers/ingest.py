@@ -43,9 +43,12 @@ class IngestPdfResponse(BaseModel):
 @router.post("/ingest/pdf", response_model=IngestPdfResponse)
 def ingest_pdf(req: IngestPdfRequest) -> IngestPdfResponse:
     s = get_settings()
-    text = ingest.fetch_pdf_text(s.uploads_bucket, req.s3_key)
-    if not text.strip():
-        raise HTTPException(status_code=400, detail="empty PDF text")
-    extracted = ingest.extract_with_claude(text)
-    merge_result = ingest.merge_into_neptune(extracted)
+    try:
+        text = ingest.fetch_pdf_text(s.uploads_bucket, req.s3_key)
+        if not text.strip():
+            raise HTTPException(status_code=400, detail="empty PDF text")
+        extracted = ingest.extract_with_claude(text)
+        merge_result = ingest.merge_into_neptune(extracted)
+    except ingest.IngestRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return IngestPdfResponse(extracted=extracted, merge_result=merge_result)

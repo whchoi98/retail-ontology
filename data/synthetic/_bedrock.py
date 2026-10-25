@@ -1,9 +1,11 @@
 """
 Shared Bedrock client + tool-use helper for synthetic data generation.
 
-Uses the Converse API with forced tool-use for reliable structured output.
-Default model is the apac cross-region inference profile for Claude Sonnet 4.6
-so that calls origin in Seoul (ap-northeast-2) per spec § 7.
+Uses the Converse API with tool-use for structured output. Default model is
+the global cross-region inference profile for Claude Sonnet 5.5, called from
+Seoul (ap-northeast-2) per spec § 7. Sonnet 5.5 rejects forced toolChoice and
+non-default temperature, so the tool is requested via the system prompt and
+sampling is left at the model default.
 
 Override via env vars:
   BEDROCK_MODEL_ID, AWS_REGION, AWS_PROFILE
@@ -16,7 +18,7 @@ from typing import Any, Dict, Optional
 import boto3
 from botocore.config import Config
 
-DEFAULT_MODEL_ID = "global.anthropic.claude-sonnet-4-6"
+DEFAULT_MODEL_ID = "global.anthropic.claude-sonnet-5-5"
 DEFAULT_REGION = "ap-northeast-2"
 DEFAULT_MAX_TOKENS = 8192
 
@@ -42,21 +44,20 @@ def call_with_tool(
     tool_description: str,
     input_schema: Dict[str, Any],
     model_id: Optional[str] = None,
-    temperature: float = 0.7,
     max_tokens: int = DEFAULT_MAX_TOKENS,
     client=None,
 ) -> Dict[str, Any]:
     """
-    Single Bedrock Converse call with forced tool use. Returns the tool input dict.
+    Single Bedrock Converse call with tool use. Returns the tool input dict.
 
-    Raises RuntimeError if the model does not produce a toolUse block (rare with
-    forced toolChoice but we surface it loudly so callers can retry).
+    Raises RuntimeError if the model does not produce a toolUse block (the
+    tool is requested, not forced) so callers can retry.
     """
     client = client or runtime_client()
     mid = model_id or os.environ.get("BEDROCK_MODEL_ID", DEFAULT_MODEL_ID)
     response = client.converse(
         modelId=mid,
-        system=[{"text": system_prompt}],
+        system=[{"text": f"{system_prompt}\n\n결과는 반드시 {tool_name} 도구 호출로만 반환하세요."}],
         messages=[{"role": "user", "content": [{"text": user_prompt}]}],
         toolConfig={
             "tools": [
@@ -68,9 +69,10 @@ def call_with_tool(
                     }
                 }
             ],
-            "toolChoice": {"tool": {"name": tool_name}},
+            "toolChoice": {"auto": {}},
         },
-        inferenceConfig={"maxTokens": max_tokens, "temperature": temperature},
+        inferenceConfig={"maxTokens": max_tokens},
+        additionalModelRequestFields={"output_config": {"effort": "low"}},
     )
     blocks = response.get("output", {}).get("message", {}).get("content", [])
     for block in blocks:

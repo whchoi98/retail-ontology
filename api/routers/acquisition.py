@@ -90,17 +90,22 @@ def _props(n: Any) -> Dict[str, Any]:
 @router.get("/acquisition/dashboard", response_model=AcquisitionDashboardResponse)
 def acquisition_dashboard() -> AcquisitionDashboardResponse:
     # 1. Per-campaign ROI for acquisition campaigns.
+    # Each OPTIONAL MATCH fans rows out, so aggregate before the next one:
+    # `WITH DISTINCT ..., m` leaves one row per attributed member (or one
+    # null row), and LTV is summed over members — `sum(DISTINCT ltv)` would
+    # dedupe equal LTV *values* across different members.
     rows = neptune.open_cypher(
         "MATCH (c:Campaign) WHERE c.type = 'acquisition' "
         "OPTIONAL MATCH (c)<-[:FROM_CAMPAIGN]-(tp:Touchpoint) "
         "WITH c, count(tp) AS sent, "
         "     sum(CASE WHEN tp.responded THEN 1 ELSE 0 END) AS responded "
-        "OPTIONAL MATCH (c)<-[:FROM_CAMPAIGN]-(tp2:Touchpoint {responded: true})"
+        "OPTIONAL MATCH (c)<-[:FROM_CAMPAIGN]-(:Touchpoint {responded: true})"
         "<-[:HAS_TOUCHPOINT]-(m:Member) "
+        "WITH DISTINCT c, sent, responded, m "
+        "WITH c, sent, responded, count(m) AS attributed_members, "
+        "     sum(coalesce(m.ltv_krw, 0)) AS attributed_ltv "
         "OPTIONAL MATCH (c)-[:TARGETS]->(p:Persona) "
-        "WITH c, sent, responded, "
-        "     count(DISTINCT m) AS attributed_members, "
-        "     sum(DISTINCT coalesce(m.ltv_krw, 0)) AS attributed_ltv, "
+        "WITH c, sent, responded, attributed_members, attributed_ltv, "
         "     collect(DISTINCT p.persona_id) AS targets "
         "RETURN c, sent, responded, attributed_members, attributed_ltv, targets "
         "ORDER BY attributed_ltv DESC"
@@ -128,19 +133,23 @@ def acquisition_dashboard() -> AcquisitionDashboardResponse:
             roi=round(attributed_ltv / cost, 2) if cost else 0.0,
         ))
 
-    # 2. Per-channel rollup across acquisition campaigns.
+    # 2. Per-channel rollup across acquisition campaigns. Sent / cost are
+    # summed per campaign *before* the member traversal (which would repeat
+    # each campaign row once per responding member), then members are
+    # de-duplicated per channel.
     rows = neptune.open_cypher(
         "MATCH (c:Campaign) WHERE c.type = 'acquisition' "
         "OPTIONAL MATCH (c)<-[:FROM_CAMPAIGN]-(tp:Touchpoint) "
-        "WITH c.channel AS channel, c, "
-        "     count(tp) AS sent, "
+        "WITH c, count(tp) AS sent, "
         "     sum(CASE WHEN tp.responded THEN 1 ELSE 0 END) AS responded "
-        "OPTIONAL MATCH (c)<-[:FROM_CAMPAIGN]-(tp2:Touchpoint {responded: true})"
+        "WITH c.channel AS channel, sum(sent) AS total_sent, sum(responded) AS total_resp, "
+        "     sum(coalesce(c.cost_krw, 0)) AS total_cost, collect(c) AS cs "
+        "UNWIND cs AS c "
+        "OPTIONAL MATCH (c)<-[:FROM_CAMPAIGN]-(:Touchpoint {responded: true})"
         "<-[:HAS_TOUCHPOINT]-(m:Member) "
-        "WITH channel, sum(sent) AS total_sent, sum(responded) AS total_resp, "
-        "     sum(coalesce(c.cost_krw, 0)) AS total_cost, "
-        "     count(DISTINCT m) AS members, "
-        "     sum(DISTINCT coalesce(m.ltv_krw, 0)) AS ltv "
+        "WITH DISTINCT channel, total_sent, total_resp, total_cost, m "
+        "WITH channel, total_sent, total_resp, total_cost, count(m) AS members, "
+        "     sum(coalesce(m.ltv_krw, 0)) AS ltv "
         "RETURN channel, total_sent, total_resp, total_cost, members, ltv "
         "ORDER BY ltv DESC"
     )

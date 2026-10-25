@@ -379,8 +379,8 @@ function CommunityListPanel({
       </ul>
       <div className="px-3 py-1.5 border-t border-ink-700 text-[10px] text-ink-500">
         {meta
-          ? '라벨·설명·핵심 개념·대표 파일 — Bedrock Sonnet 4.6 자동 추출. 클릭하여 펼쳐보기.'
-          : '라벨은 Bedrock Sonnet 4.6이 각 커뮤니티의 중심 노드를 분석해 자동 생성.'}
+          ? '라벨·설명·핵심 개념·대표 파일 — Bedrock Claude Sonnet 자동 추출. 클릭하여 펼쳐보기.'
+          : '라벨은 Bedrock Claude Sonnet이 각 커뮤니티의 중심 노드를 분석해 자동 생성.'}
       </div>
     </aside>
   );

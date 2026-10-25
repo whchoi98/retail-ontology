@@ -120,7 +120,7 @@ def network() -> NetworkResponse:
         "RETURN w.wh_id AS wh_id, w.name_ko AS name_ko, w.type AS type, "
         "       w.region_code AS region_code, w.lat AS lat, w.lng AS lng, "
         "       w.capacity_pallets AS capacity_pallets, w.cold_chain AS cold_chain, "
-        "       coalesce(m.name_ko, c.name_ko) AS operator_label"
+        "       coalesce(m.name_ko, c.name_ko, w.operator_name_ko) AS operator_label"
     )
     warehouses = [
         WarehouseOut(
@@ -203,7 +203,7 @@ def warehouse_detail(wh_id: str) -> WarehouseDetail:
         "OPTIONAL MATCH (w)-[:LOCATED_IN]->(reg:Region) "
         "OPTIONAL MATCH (m:Manufacturer)-[:OPERATES]->(w) "
         "OPTIONAL MATCH (ch:Channel)-[:FULFILLED_BY]->(w) "
-        "RETURN w, reg, coalesce(m.name_ko, ch.name_ko) AS op_label",
+        "RETURN w, reg, coalesce(m.name_ko, ch.name_ko, w.operator_name_ko) AS op_label",
         parameters={"wid": wh_id},
     )
     if not rows:

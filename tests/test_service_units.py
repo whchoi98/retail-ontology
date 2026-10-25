@@ -151,15 +151,17 @@ class TestDispatchTool:
         m.assert_called_once_with(["sku_001"], hops=1)
         assert out is fake_graph
 
-    def test_memory_recall_uses_explicit_actor_id_override(self) -> None:
-        """If args contains actor_id, it overrides the dispatch-level actor_id."""
+    def test_memory_recall_ignores_model_supplied_actor_id(self) -> None:
+        """The model never sees the real actor id; an `actor_id` arg it
+        invents (or is prompt-injected into sending) must not redirect recall
+        to another user's namespace."""
         with patch("api.services.agent.memory.retrieve_long_term", return_value=[]) as m:
             _dispatch_tool(
                 "memory_recall",
                 {"query": "preferences", "actor_id": "bob"},
                 actor_id="alice",
             )
-        m.assert_called_once_with("bob", "preferences")
+        m.assert_called_once_with("alice", "preferences")
 
     def test_memory_recall_falls_back_to_dispatch_actor_id(self) -> None:
         with patch("api.services.agent.memory.retrieve_long_term", return_value=[]) as m:

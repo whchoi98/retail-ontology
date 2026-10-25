@@ -1,11 +1,11 @@
 """
 Cognito JWT validation middleware.
 
-Modes:
-  - PUBLIC (DEMO_PUBLIC_MODE=true, default for now): pass through, no auth.
-    Acknowledged as demo posture in spec § 6.1; production must flip.
-  - ENFORCED (DEMO_PUBLIC_MODE=false): validate Authorization: Bearer <jwt>
-    against Cognito JWKS. Reject if missing/expired/wrong issuer.
+Modes (defaults are fail-closed; the demo task definition opts out explicitly):
+  - PUBLIC (DEMO_PUBLIC_MODE=true): pass through, no auth. Acknowledged as
+    demo posture in spec § 6.1 and set in infra-cdk/lib/compute-stack.ts.
+  - ENFORCED (DEMO_PUBLIC_MODE unset/false): validate Authorization: Bearer
+    <jwt> against Cognito JWKS. Reject if missing/expired/wrong issuer.
 
 Health endpoints (/healthz, /api/health-web) bypass regardless of mode.
 
@@ -27,6 +27,8 @@ from typing import Optional
 import requests
 from cachetools import TTLCache, cached
 from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
@@ -48,7 +50,9 @@ def _is_public(path: str) -> bool:
 @cached(TTLCache(maxsize=4, ttl=3600))
 def _jwks(region: str, user_pool_id: str) -> dict:
     url = f"https://cognito-idp.{region}.amazonaws.com/{user_pool_id}/.well-known/jwks.json"
-    return requests.get(url, timeout=10).json()
+    resp = requests.get(url, timeout=10)
+    resp.raise_for_status()
+    return resp.json()
 
 
 def _verify_jwt(token: str, region: str, user_pool_id: str, client_id: str) -> dict:
@@ -107,13 +111,14 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if _is_public(path):
             return await call_next(request)
 
-        # Defense-in-depth: CloudFront → ALB origin custom header.
-        # Phase 4 hardening: emit + validate. Currently optional via env flag
-        # so the demo URL still works without the CF redeploy that adds it.
-        require_origin = os.environ.get("REQUIRE_ORIGIN_AUTH", "false").lower() == "true"
+        # Defense-in-depth: CloudFront → ALB origin custom header. On by
+        # default; local dev / tests set REQUIRE_ORIGIN_AUTH=false.
+        require_origin = os.environ.get("REQUIRE_ORIGIN_AUTH", "true").lower() == "true"
         if require_origin:
             from api.aws_clients import origin_auth_secret
-            expected = origin_auth_secret()
+            # Secrets Manager fetch on cache miss is blocking boto3 I/O —
+            # keep it off the event loop (it would stall every open SSE stream).
+            expected = await run_in_threadpool(origin_auth_secret)
             received = request.headers.get("x-origin-auth-token", "")
             # Constant-time comparison — `==` would leak byte-by-byte timing
             # to an attacker who reaches the ALB directly (defense in depth
@@ -122,19 +127,28 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 logger.warning("origin auth missing/mismatch path=%s", path)
                 return Response(status_code=403, content="origin not allowed")
 
-        # Cognito JWT — bypass when DEMO_PUBLIC_MODE=true (default).
-        if os.environ.get("DEMO_PUBLIC_MODE", "true").lower() == "true":
+        # Cognito JWT — bypass only when DEMO_PUBLIC_MODE=true is set.
+        if os.environ.get("DEMO_PUBLIC_MODE", "false").lower() == "true":
             return await call_next(request)
 
+        # Responses are returned, not raised: an HTTPException escaping a
+        # BaseHTTPMiddleware skips FastAPI's handler and surfaces as a 500.
         token = _extract_bearer(request)
         if not token:
-            raise HTTPException(status_code=401, detail="missing Authorization Bearer")
+            return JSONResponse(status_code=401, content={"detail": "missing Authorization Bearer"})
         region = os.environ["AWS_REGION"]
         user_pool_id = os.environ.get("COGNITO_USER_POOL_ID", "")
         client_id = os.environ.get("COGNITO_USER_POOL_CLIENT_ID", "")
         if not user_pool_id or not client_id:
-            raise HTTPException(status_code=500, detail="cognito env missing")
-        claims = _verify_jwt(token, region, user_pool_id, client_id)
+            return JSONResponse(status_code=500, content={"detail": "cognito env missing"})
+        try:
+            # JWKS fetch (requests.get on cache miss) is blocking I/O.
+            claims = await run_in_threadpool(_verify_jwt, token, region, user_pool_id, client_id)
+        except HTTPException as exc:
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+        except Exception:  # noqa: BLE001 — JWKS fetch / parse failure, not a bad token
+            logger.exception("JWT verification backend failure path=%s", path)
+            return JSONResponse(status_code=503, content={"detail": "auth backend unavailable"})
         request.state.user = {
             "sub": claims.get("sub"),
             "email": claims.get("email"),

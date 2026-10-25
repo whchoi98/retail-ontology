@@ -19,7 +19,7 @@ from collections import deque
 from threading import Lock
 from typing import Any, Deque, Dict, Generator, List, Optional
 
-from api.aws_clients import bedrock_runtime
+from api.aws_clients import bedrock_runtime, converse_params
 from api.config import get_settings
 from api.services import guardrails, kb, memory, neptune, search
 
@@ -93,11 +93,13 @@ TOOL_SPECS = [
     {
         "toolSpec": {
             "name": "memory_recall",
-            "description": "사용자 장기 메모리 회수 (페르소나 선호/제약).",
+            "description": "현재 사용자의 장기 메모리 회수 (페르소나 선호/제약).",
+            # No actor_id here: the model never sees the real one and would
+            # invent it. The server always scopes recall to the caller.
             "inputSchema": {"json": {
                 "type": "object",
-                "required": ["actor_id", "query"],
-                "properties": {"actor_id": {"type": "string"}, "query": {"type": "string"}},
+                "required": ["query"],
+                "properties": {"query": {"type": "string"}},
             }},
         }
     },
@@ -214,14 +216,16 @@ def converse_stream(
 
     for round_idx in range(8):  # max tool-use rounds
         yield {"type": "phase", "data": {
-            "name": "bedrock", "detail": f"Sonnet 4.6 추론 (round {round_idx + 1})",
+            "name": "bedrock", "detail": f"Sonnet 5.5 추론 (round {round_idx + 1})",
         }}
+        # Multi-step tool use → effort "medium". The assistant message is
+        # appended unchanged below so any reasoning blocks are passed back.
         resp = bedrock_runtime().converse(
             modelId=s.bedrock_chat_model_id,
             system=[{"text": SYSTEM_PROMPT}],
             messages=history,
             toolConfig={"tools": TOOL_SPECS},
-            inferenceConfig={"maxTokens": 2048, "temperature": 0.4},
+            **converse_params(s.bedrock_chat_model_id, max_tokens=8192, effort="medium"),
         )
         msg = resp["output"]["message"]
         history.append(msg)
@@ -252,6 +256,9 @@ def converse_stream(
                 # whole turn with ValidationException.
                 json_payload = ({"items": result, "count": len(result)}
                                 if isinstance(result, list) else result)
+                # Documents must be plain JSON — AgentCore memory records carry
+                # datetime `createdAt`, which fails botocore param validation.
+                json_payload = json.loads(json.dumps(json_payload, default=str))
                 tool_results.append({
                     "toolResult": {"toolUseId": tu["toolUseId"],
                                    "content": [{"json": json_payload}], "status": "success"},
@@ -269,7 +276,7 @@ def converse_stream(
     )
     yield {"type": "phase", "data": {"name": "guardrail-out", "detail": "응답 가드레일 검사"}}
     safe_out, _ = guardrails.apply(final_text, source="OUTPUT")
-    memory.save_event(session_id, {"role": "assistant", "text": safe_out})
+    memory.save_event(session_id, {"role": "assistant", "text": safe_out, "actor_id": actor_id})
     yield {"type": "stop", "data": {"final": safe_out}}
 
 
@@ -281,8 +288,7 @@ def _dispatch_tool(name: str, args: Dict[str, Any], *, actor_id: str) -> Any:
     if name == "neptune_subgraph":
         return neptune.subgraph_for_skus(args["sku_ids"], hops=args.get("hops", 2))
     if name == "memory_recall":
-        aid = args.get("actor_id") or actor_id
-        return memory.retrieve_long_term(aid, args["query"])
+        return memory.retrieve_long_term(actor_id, args["query"])
     if name == "nearest_warehouses":
         return _tool_nearest_warehouses(args)
     if name == "shortest_path":

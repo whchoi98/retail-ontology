@@ -16,13 +16,18 @@ from api.config import get_settings
 logger = logging.getLogger(__name__)
 
 
-def list_events(session_id: str, *, top_k: int = 10) -> List[Dict[str, Any]]:
-    """Recent events from session memory (short-term)."""
+def list_events(session_id: str, *, actor_id: str = "anonymous", top_k: int = 10) -> List[Dict[str, Any]]:
+    """Recent events from session memory (short-term).
+
+    `actorId` is required by ListEvents (it is part of the request URI), and
+    `maxResults` is capped at 100 by the service model.
+    """
     s = get_settings()
     resp = bedrock_agentcore().list_events(
         memoryId=s.agentcore_memory_id,
+        actorId=actor_id,
         sessionId=session_id,
-        maxResults=top_k,
+        maxResults=max(1, min(int(top_k), 100)),
     )
     return resp.get("events", [])
 

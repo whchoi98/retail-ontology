@@ -34,7 +34,7 @@ const STEPS: Step[] = [
     icon: Map,
     pitch: 'Korean Retail/CPG 온톨로지 데모입니다 — Bedrock + AgentCore + Neptune 위에 7개 wow 시나리오가 올라갑니다. 각 단계에서 "이 시나리오 열기"를 눌러 살펴보고 "다음"으로 돌아오세요.',
     try_it: '우상단 페르소나 선택을 한 번 정해두면 모든 시나리오가 그 페르소나 가중치를 적용합니다.',
-    tech: 'Next.js 14 + FastAPI + Bedrock Sonnet 4.6 + AgentCore Memory/Code Interpreter + Neptune + OpenSearch Serverless',
+    tech: 'Next.js 14 + FastAPI + Bedrock Sonnet 5.5 + AgentCore Memory/Code Interpreter + Neptune + OpenSearch Serverless',
   },
   {
     badge: 'A',
@@ -59,7 +59,7 @@ const STEPS: Step[] = [
     ko: 'MD 인사이트',
     href: '/insights',
     icon: BarChart3,
-    pitch: 'Neptune 트렌드 집계 → Sonnet 4.6 한국어 MD 요약 (토큰 스트리밍) → AgentCore Code Interpreter 샌드박스에서 matplotlib + NanumGothic으로 실 PNG 차트 → 1-hop 드릴다운.',
+    pitch: 'Neptune 트렌드 집계 → Sonnet 5.5 한국어 MD 요약 (토큰 스트리밍) → AgentCore Code Interpreter 샌드박스에서 matplotlib + NanumGothic으로 실 PNG 차트 → 1-hop 드릴다운.',
     try_it: '"지난 4주간 20대 여성에게 검색 빈도가 급증한 성분 Top10" — 답변이 토큰별로 흐른 뒤 차트가 도착합니다.',
     tech: 'Neptune openCypher · Bedrock Converse Stream · AgentCore Code Interpreter Firecracker microVM',
   },

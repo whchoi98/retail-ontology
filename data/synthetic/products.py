@@ -167,7 +167,6 @@ def generate(
                     tool_name="save_products",
                     tool_description="Save the generated SKU batch.",
                     input_schema=tool_schema,
-                    temperature=0.8,
                 )
                 added = 0
                 for raw in result.get("items", []):

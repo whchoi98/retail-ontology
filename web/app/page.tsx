@@ -26,7 +26,7 @@ type Scenario = {
 const SCENARIOS: Scenario[] = [
   { href: '/search',     tag: 'A', title: '의미 검색',         desc: '한국어 자연어 → BM25(Nori) + Cohere KNN 하이브리드 + Bedrock Reranker → 1-hop 그래프 시각화.', color: 'blue',     icon: Search },
   { href: '/chat',       tag: 'B', title: '대화형 에이전트',     desc: 'Bedrock Converse + AgentCore Memory 다회차 + 4개 도구 호출 SSE 스트리밍.',                color: 'emerald',  icon: MessageSquare },
-  { href: '/insights',   tag: 'C', title: 'MD 인사이트',        desc: 'Neptune 트렌드 집계 + Sonnet 4.6 토큰 스트리밍 + AgentCore Code Interpreter 차트.',         color: 'amber',    icon: BarChart3 },
+  { href: '/insights',   tag: 'C', title: 'MD 인사이트',        desc: 'Neptune 트렌드 집계 + Sonnet 5.5 토큰 스트리밍 + AgentCore Code Interpreter 차트.',         color: 'amber',    icon: BarChart3 },
   { href: '/match',      tag: 'D', title: '페르소나 매칭',      desc: '40 합성 페르소나의 Concern + 선호/회피 성분 그래프 워크 → 가중 SKU 추천.',                color: 'violet',   icon: UserCheck },
   { href: '/safety',     tag: 'E', title: '안전성 렌즈',        desc: '임산부·어린이·글루텐프리·비건·민감성 프로파일 → AVOIDS_INGREDIENT 그래프 → 위반 highlight.', color: 'rose',     icon: ShieldAlert },
   { href: '/substitute', tag: 'F', title: '대체재 추천',        desc: '같은 카테고리·다른 브랜드 + 성분/관심사 겹침 + 가격 차이로 대안 5–8개.',                  color: 'cyan',     icon: ArrowLeftRight },

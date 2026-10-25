@@ -18,7 +18,7 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from api.aws_clients import bedrock_agentcore, session as boto_session
@@ -140,14 +140,19 @@ class MemorySnapshot(BaseModel):
 
 
 @router.get("/ops/memory", response_model=MemorySnapshot)
-def memory_snapshot(session_id: Optional[str] = None, top_k: int = 30) -> MemorySnapshot:
+def memory_snapshot(
+    session_id: Optional[str] = None,
+    actor_id: str = Query("anonymous", min_length=1, max_length=128),
+    top_k: int = Query(30, ge=1, le=100),
+) -> MemorySnapshot:
     """If `session_id` provided, list its short-term events. Otherwise return
-    an empty snapshot keyed to the configured AgentCore Memory."""
+    an empty snapshot keyed to the configured AgentCore Memory. Events are
+    stored per actor; the chat UI writes under the default "anonymous"."""
     s = get_settings()
     if not session_id:
         return MemorySnapshot(memory_id=s.agentcore_memory_id, session_id=None, events=[])
     try:
-        events = memory_svc.list_events(session_id, top_k=top_k)
+        events = memory_svc.list_events(session_id, actor_id=actor_id, top_k=top_k)
     except Exception as e:  # noqa: BLE001
         logger.warning("memory list_events failed: %s", e)
         events = []
@@ -355,6 +360,8 @@ def cost_report(days: int = 7) -> CostResponse:
         _cost_cache.update({"at": now, "key": cache_key, "result": result})
         return result
 
+    failures: List[str] = []
+
     def _query(filter_obj: Optional[Dict[str, Any]]) -> List[CostPoint]:
         kwargs = {
             "TimePeriod": {"Start": start.isoformat(), "End": end.isoformat()},
@@ -367,6 +374,7 @@ def cost_report(days: int = 7) -> CostResponse:
             resp = ce.get_cost_and_usage(**kwargs)
         except Exception as e:  # noqa: BLE001
             logger.warning("cost explorer get_cost_and_usage failed: %s", e)
+            failures.append(type(e).__name__)
             return []
         out: List[CostPoint] = []
         for row in resp.get("ResultsByTime", []):
@@ -392,6 +400,10 @@ def cost_report(days: int = 7) -> CostResponse:
         total_pts = [CostPoint(date=(start + _dt.timedelta(days=i)).isoformat(), amount=0.0)
                      for i in range(days)]
 
+    if failures:
+        # Zero-filled series must not read as real $0 spend.
+        note = (f"cost explorer query failed ({len(failures)}x {failures[0]}) — "
+                "values are placeholders; the API task role needs ce:GetCostAndUsage")
     result = CostResponse(
         days=days,
         services=services,

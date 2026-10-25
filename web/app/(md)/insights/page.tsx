@@ -15,7 +15,7 @@ const SAMPLE_QUERIES = [
 // Human-readable label + tone for each phase emitted by /api/insights/stream.
 const PHASE_META: Record<string, { label: string; tone: string }> = {
   neptune: { label: 'Neptune Trend ↔ Ingredient 집계', tone: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' },
-  bedrock: { label: 'Sonnet 4.6 분석',                   tone: 'border-orange-500/40 bg-orange-500/10 text-orange-200' },
+  bedrock: { label: 'Sonnet 5.5 분석',                   tone: 'border-orange-500/40 bg-orange-500/10 text-orange-200' },
   error:   { label: '오류',                              tone: 'border-rose-500/40 bg-rose-500/10 text-rose-200' },
 };
 
@@ -134,7 +134,7 @@ export default function InsightsPage() {
           {streamingText && (
             <div className="border-t border-slate-200 dark:border-ink-700 pt-3">
               <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-ink-400 font-semibold mb-1.5">
-                Sonnet 4.6 토큰 스트리밍
+                Sonnet 5.5 토큰 스트리밍
               </div>
               <MarkdownView text={streamingText} className="text-slate-700 dark:text-slate-300" />
             </div>

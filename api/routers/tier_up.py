@@ -185,16 +185,20 @@ def tier_up_dashboard(top_k: int = 25) -> TierUpDashboardResponse:
             churn_risk=float(m.get("churn_risk") or 0.0),
         ))
 
-    avg_candidate_ltv = (
-        sum(c.ltv_krw for c in candidates) // len(candidates)
-        if candidates else 0
-    )
+    # Summary covers the whole cohort, not just the 20 rows listed above
+    # (which are the top by LTV, so their average would skew high).
+    agg = neptune.open_cypher(
+        "MATCH (m:Member {tier: 'Silver'}) "
+        "WHERE coalesce(m.ltv_krw, 0) >= $floor "
+        "RETURN count(m) AS n, avg(m.ltv_krw) AS avg_ltv",
+        parameters={"floor": CANDIDATE_LTV_FLOOR},
+    ) or [{}]
     summary = TierUpSummary(
         silver_count=silver_n,
         gold_count=gold_n,
         silver_to_gold_ratio=round(silver_n / gold_n, 2) if gold_n else 0.0,
-        candidates_count=len(candidates),
-        avg_candidate_ltv_krw=avg_candidate_ltv,
+        candidates_count=int(agg[0].get("n") or 0),
+        avg_candidate_ltv_krw=int(agg[0].get("avg_ltv") or 0),
     )
 
     return TierUpDashboardResponse(

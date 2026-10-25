@@ -142,7 +142,6 @@ def generate(*, total: int = 2500, reviews_per_sku: int = 10,
             tool_name="save_reviews",
             tool_description="Save the generated review batch.",
             input_schema=tool_schema,
-            temperature=0.9,
             max_tokens=8192,
         )
         added = 0

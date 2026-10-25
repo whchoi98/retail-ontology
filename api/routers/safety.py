@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from api.aws_clients import bedrock_runtime
+from api.aws_clients import bedrock_runtime, converse_params
 from api.config import get_settings
 from api.services import neptune
 
@@ -128,7 +128,7 @@ def _node_id(n: Any) -> str:
 
 def _resolve_profile(req: SafetyCheckRequest) -> Dict[str, Any]:
     """Pick a profile either from explicit profile_id or by NL→profile mapping
-    via Sonnet 4.6 on free-form `q`. Falls back to `pregnant` if both empty."""
+    via the chat model on free-form `q`. Falls back to `pregnant` if both empty."""
     if req.profile_id and req.profile_id in SAFETY_PROFILES:
         return {"profile_id": req.profile_id, **SAFETY_PROFILES[req.profile_id]}
     if req.q:
@@ -137,7 +137,7 @@ def _resolve_profile(req: SafetyCheckRequest) -> Dict[str, Any]:
         for pid, prof in SAFETY_PROFILES.items():
             if any(kw in req.q or kw.lower() in ql for kw in prof["concern_keywords"]):
                 return {"profile_id": pid, **prof}
-        # NL fallback to Sonnet 4.6.
+        # NL fallback to the chat model.
         try:
             s = get_settings()
             options = "\n".join(f"- {pid}: {p['label']}" for pid, p in SAFETY_PROFILES.items())
@@ -147,7 +147,8 @@ def _resolve_profile(req: SafetyCheckRequest) -> Dict[str, Any]:
                     "text": f"질문: {req.q}\n\n다음 안전 프로필 중 가장 적절한 ID 하나만 골라주세요. "
                             f"코드만 출력 (예: pregnant). 옵션:\n{options}"
                 }]}],
-                inferenceConfig={"maxTokens": 30, "temperature": 0.0},
+                # Room for adaptive thinking; at "low" it is usually skipped.
+                **converse_params(s.bedrock_chat_model_id, max_tokens=1024, effort="low"),
             )
             for block in resp["output"]["message"]["content"]:
                 t = (block.get("text") or "").strip().lower()
@@ -229,7 +230,10 @@ def safety_check(req: SafetyCheckRequest) -> SafetyCheckResponse:
         "WITH p, concern_match, hit_concerns, violations, size(violations) AS vc "
         "WHERE concern_match > 0 OR vc > 0 "
         "RETURN p, concern_match, hit_concerns, violations, vc "
-        "ORDER BY (concern_match - 100 * vc) DESC LIMIT 80"
+        # No LIMIT: violators sort last (score <= -100), so a row cap would
+        # drop exactly the products this lens exists to flag. Rows are bounded
+        # by the catalogue (250 SKUs); safe/violating are trimmed to top_k below.
+        "ORDER BY (concern_match - 100 * vc) DESC"
     )
     score_params: Dict[str, Any] = {"cids": concern_ids, "avoid": avoided_ings}
     if domain in ("beauty", "grocery"):
@@ -264,7 +268,7 @@ def safety_check(req: SafetyCheckRequest) -> SafetyCheckResponse:
         else:
             safe.append(hit)
         # Add to subgraph (limit density)
-        if len(safe) <= req.top_k or hit.violations:
+        if (len(violating) if hit.violations else len(safe)) <= req.top_k:
             pid_n = _node_id(prod)
             if pid_n and pid_n not in subgraph_nodes:
                 subgraph_nodes[pid_n] = {"data": {"id": pid_n, "label": "Product", **p}}

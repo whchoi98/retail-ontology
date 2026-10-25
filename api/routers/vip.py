@@ -104,8 +104,11 @@ def opportunity_vip(
     # zero matching internal transactions, our_internal = 0 (which is the
     # 100% blind-spot case; e.g. ind_household, ind_outdoor with no GS1
     # overlap). Those rows have our_share = 0.0 — strongest signal.
+    # Same period as the Loyal / Cross-category tabs. Every (member, industry)
+    # pair has a 2025-Q4 and a 2026-Q1 edge; without the filter each pair is
+    # counted twice and inflates candidate_count / sum_untapped_krw.
     rows = neptune.open_cypher(
-        "MATCH (m:Member)-[hcs:HAS_CATEGORY_SPEND]->(i:IndustryCategory) "
+        "MATCH (m:Member)-[hcs:HAS_CATEGORY_SPEND {period: '2026-Q1'}]->(i:IndustryCategory) "
         "WHERE 1=1 " + persona_filter
         + "OPTIONAL MATCH (m)-[:MADE]->(t:Transaction)-[:OF_PRODUCT]->(p:Product)"
         "                 -[:IN_CATEGORY]->(c:Category)<-[:OVERLAPS_WITH]-(i) "

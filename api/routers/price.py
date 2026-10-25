@@ -197,12 +197,21 @@ def compare_prices(req: PriceCompareRequest) -> PriceCompareResponse:
     # scenario uses — keeps results consistent across pages. `hybrid_search`
     # ignores `persona` (it's a hint, not a filter), so persona only shapes
     # the channel ranking below, not which SKUs are pulled.
-    hits = search_svc.hybrid_search(req.q, top_k=req.top_k)
-    candidates: List[PriceCandidate] = []
+    # Review documents carry their product's sku_id, so one SKU can come back
+    # several times — over-fetch, then keep the first hit per SKU.
+    hits = search_svc.hybrid_search(req.q, top_k=req.top_k * 3)
+    unique_hits: List[Dict[str, Any]] = []
+    seen: set = set()
     for h in hits:
-        sku_id = h.get("sku_id") or ""
-        if not sku_id:
-            continue
+        sid = h.get("sku_id") or ""
+        if sid and sid not in seen:
+            seen.add(sid)
+            unique_hits.append(h)
+        if len(unique_hits) == req.top_k:
+            break
+    candidates: List[PriceCandidate] = []
+    for h in unique_hits:
+        sku_id = h["sku_id"]
         # Fetch base props + brand/domain for context.
         rows = neptune.open_cypher(
             "MATCH (p:Product {sku_id: $sid}) "

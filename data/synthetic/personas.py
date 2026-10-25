@@ -192,7 +192,6 @@ def generate_remaining(*, total: int = 40, batch_size: int = 10, dry_run: bool =
             tool_name="save_personas",
             tool_description="Save the generated persona batch.",
             input_schema=tool_schema,
-            temperature=0.8,
         )
         items = result.get("items", [])
         for raw in items:

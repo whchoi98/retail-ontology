@@ -1,7 +1,7 @@
 """
 Scenario C — POST /api/insights (+ /api/insights/stream SSE variant).
 
-Bedrock Sonnet 4.6 reads aggregated Neptune trend / ingredient / category
+Bedrock Sonnet 5.5 reads aggregated Neptune trend / ingredient / category
 counts and produces a Korean MD-style insight + a chart_spec the frontend
 renders inline. The streaming variant emits per-phase events:
   phase  → neptune aggregation
@@ -19,7 +19,7 @@ from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from api.aws_clients import bedrock_runtime
+from api.aws_clients import bedrock_runtime, converse_params
 from api.config import get_settings
 from api.services import neptune
 
@@ -96,7 +96,7 @@ def _bedrock_summarize(question: str, period_days: int, trends: List[Dict[str, A
             modelId=s.bedrock_chat_model_id,
             system=[{"text": SYSTEM_PROMPT}],
             messages=[{"role": "user", "content": [{"text": user_msg}]}],
-            inferenceConfig={"maxTokens": 800, "temperature": 0.3},
+            **converse_params(s.bedrock_chat_model_id, max_tokens=4096, effort="low"),
         )
         for ev in resp.get("stream", []):
             if "contentBlockDelta" in ev:
@@ -149,7 +149,7 @@ def insights_stream(req: InsightsRequest) -> StreamingResponse:
     def stream():
         yield _sse("phase", {"name": "neptune", "detail": "Trend ↔ Ingredient 집계"})
         trends = _aggregate_trends()
-        yield _sse("phase", {"name": "bedrock", "detail": f"Sonnet 4.6 분석 ({len(trends)}개 트렌드)"})
+        yield _sse("phase", {"name": "bedrock", "detail": f"Sonnet 5.5 분석 ({len(trends)}개 트렌드)"})
 
         full_answer = ""
         for chunk in _bedrock_summarize(req.q, req.period_days, trends):

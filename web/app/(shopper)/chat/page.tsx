@@ -43,7 +43,7 @@ const PERSONA_TONE: Record<string, string> = {
 const PHASE_META: Record<string, { label: string; tone: string }> = {
   guardrail:     { label: '입력 가드레일',         tone: 'border-rose-500/40   bg-rose-500/10   text-rose-200' },
   memory:        { label: '메모리 저장',           tone: 'border-cyan-500/40   bg-cyan-500/10   text-cyan-200' },
-  bedrock:       { label: 'Sonnet 4.6 추론',        tone: 'border-orange-500/40 bg-orange-500/10 text-orange-200' },
+  bedrock:       { label: 'Sonnet 5.5 추론',        tone: 'border-orange-500/40 bg-orange-500/10 text-orange-200' },
   'guardrail-out': { label: '응답 가드레일',       tone: 'border-rose-500/40   bg-rose-500/10   text-rose-200' },
 };
 

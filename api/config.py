@@ -43,10 +43,11 @@ class Settings(BaseSettings):
 
     # Models
     bedrock_chat_model_id: str = Field(
-        default="global.anthropic.claude-sonnet-4-6", alias="BEDROCK_CHAT_MODEL_ID",
+        default="global.anthropic.claude-sonnet-5-5", alias="BEDROCK_CHAT_MODEL_ID",
     )
+    # Used only as the Bedrock KB RetrieveAndGenerate model (api/services/kb.py).
     bedrock_chat_model_id_lite: str = Field(
-        default="apac.anthropic.claude-haiku-4-5-v1:0", alias="BEDROCK_CHAT_MODEL_ID_LITE",
+        default="global.anthropic.claude-haiku-4-5-20251001-v1:0", alias="BEDROCK_CHAT_MODEL_ID_LITE",
     )
     bedrock_embed_model_id: str = Field(
         # cohere.embed-multilingual-v3 was deprecated/unavailable in ap-northeast-2;

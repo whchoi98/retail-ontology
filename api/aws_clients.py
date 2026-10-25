@@ -34,6 +34,27 @@ def bedrock_runtime():
     return session().client("bedrock-runtime", config=_RETRY_CONFIG)
 
 
+# Models that reject `output_config.effort` (ValidationException "This model
+# does not support the effort parameter"). Sonnet/Opus 4.6+ and the 5.x line
+# accept it.
+_NO_EFFORT_MODEL_MARKERS = ("claude-haiku-4-5", "claude-3")
+
+
+def converse_params(model_id: str, *, max_tokens: int, effort: str = "low") -> Dict[str, Any]:
+    """Shared `inferenceConfig` / `additionalModelRequestFields` kwargs for Converse.
+
+    No temperature/top_p: Sonnet 5.5 rejects non-default sampling values
+    ("`temperature` is deprecated for this model"). Thinking runs adaptively
+    by default on 5.5, so `max_tokens` must leave room for it; `effort` is the
+    depth control (`low` for single-shot generation/classification, `medium`
+    for multi-step tool use).
+    """
+    params: Dict[str, Any] = {"inferenceConfig": {"maxTokens": max_tokens}}
+    if not any(m in model_id for m in _NO_EFFORT_MODEL_MARKERS):
+        params["additionalModelRequestFields"] = {"output_config": {"effort": effort}}
+    return params
+
+
 @lru_cache(maxsize=1)
 def bedrock_agent_runtime():
     return session().client("bedrock-agent-runtime", config=_RETRY_CONFIG)
