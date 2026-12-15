@@ -45,7 +45,7 @@ async def test_search_returns_hits_with_mocked_services(client) -> None:
 
     with (
         patch("api.routers.search.search.hybrid_search", return_value=fake_hits),
-        patch("api.routers.search.neptune.subgraph_for_skus", return_value=fake_subgraph),
+        patch("api.routers.search.neptune.subgraph_for_skus", return_value=fake_subgraph) as subgraph,
     ):
         resp = await client.post(
             "/api/search",
@@ -53,6 +53,8 @@ async def test_search_returns_hits_with_mocked_services(client) -> None:
         )
 
     assert resp.status_code == 200
+    # The graph is the hits and their direct neighbours, not a two-hop sweep.
+    subgraph.assert_called_once_with(["sku_001"], hops=1)
     body = resp.json()
     assert body["query_echo"] == "민감성 피부 선크림"
     assert len(body["hits"]) == 1

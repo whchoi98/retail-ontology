@@ -4,9 +4,9 @@ description: Run the full test surface (TS + Python AST + wow-query eval)
 
 Execute the project's test surface in this order, stopping at first failure:
 
-1. **TypeScript type-check**:
+1. **TypeScript type-check and design-token scan** (the scan must print `0 finding(s)`; see web/CLAUDE.md "Design system"):
    ```bash
-   cd web && npx tsc --noEmit
+   (cd web && npx tsc --noEmit) && python3 scripts/check_web_design_tokens.py
    ```
 
 2. **Python syntax** (AST validate every router):

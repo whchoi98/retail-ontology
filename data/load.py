@@ -484,6 +484,50 @@ def load_neptune() -> Dict[str, int]:
     counts["external_spend"] = len(items)
 
     counts.update(_load_logistics())
+    counts.update(_load_standards())
+    return counts
+
+
+def _load_standards() -> Dict[str, int]:
+    """Names for the Category and Ingredient nodes, from ontology/mappings.
+
+    Every step above creates these two classes as key-only stubs
+    (`MERGE (c:Category {gs1_brick_code: $cc})`), so without this step the
+    graph has no name for them and every screen falls back to the code.
+    MATCH, not MERGE: a mapping row that no product, trend or concern uses
+    stays out of the graph, so node counts do not change.
+    """
+    from data.public.beauty_categories import load_beauty_categories
+    from data.public.inci import load_inci_ingredients
+    from data.public.kfda import load_categories
+
+    counts: Dict[str, int] = {}
+
+    categories = load_categories() + load_beauty_categories()
+    for c in categories:
+        neptune_cypher(
+            "MATCH (n:Category {gs1_brick_code: $id}) SET n += $p",
+            {"id": c.gs1_brick_code,
+             "p": _flatten_props(c.model_dump(exclude={"gs1_brick_code"}))},
+        )
+    counts["category_names"] = len(categories)
+
+    # INCI rows are full Ingredient records; the FoodOn file is a plain
+    # id -> {name_ko, name_en} map for the grocery ingredients.
+    named: Dict[str, Dict[str, Any]] = {
+        _norm_ingredient_id(i.ingredient_id): _flatten_props(i.model_dump(exclude={"ingredient_id"}))
+        for i in load_inci_ingredients()
+    }
+    foodon_path = Path(__file__).resolve().parents[1] / "ontology" / "mappings" / "foodon-to-korean.json"
+    with open(foodon_path, encoding="utf-8") as f:
+        for iid, names in json.load(f).items():
+            named[iid] = _flatten_props({**names, "standard": "FoodOn"})
+    for iid, props in named.items():
+        neptune_cypher(
+            "MATCH (n:Ingredient {ingredient_id: $id}) SET n += $p",
+            {"id": iid, "p": props},
+        )
+    counts["ingredient_names"] = len(named)
     return counts
 
 

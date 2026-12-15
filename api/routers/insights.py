@@ -65,8 +65,9 @@ SYSTEM_PROMPT = (
     "당신은 한국 Retail/CPG MD 전문 분석가입니다. 주어진 Neptune 트렌드 집계 데이터를 "
     "근거로 사용자 질문에 한국어로 간결하게 답합니다. 답변 구조:\n"
     "1) 핵심 요약 1-2문장\n"
-    "2) 상위 트렌드 3-5개를 bullet로 — 각 항목은 '트렌드명 — 핵심 성분 / 인사이트'\n"
-    "3) 시즌·페르소나 시사점 1-2문장\n"
+    "2) 상위 트렌드 3-5개를 bullet로 쓰고, 각 항목은 '트렌드명: 핵심 성분, 시사점' 형식\n"
+    "3) 시즌과 페르소나 시사점 1-2문장\n"
+    "화살표, 가운데점, 줄표 같은 기호로 관계를 나타내지 말고 문장으로 쓰세요. "
     "수치는 항상 데이터에서 인용하고, 데이터에 없는 수치는 만들어내지 마세요."
 )
 
@@ -116,7 +117,7 @@ def _bedrock_summarize(question: str, period_days: int, trends: List[Dict[str, A
 def _chart_spec_from(trends: List[Dict[str, Any]], q: str, period_days: int) -> Dict[str, Any]:
     return {
         "type": "bar",
-        "title": f"{q} — 지난 {period_days}일 트렌드 fanout",
+        "title": "트렌드별 연결 성분 수",
         "data": [
             {"label": t.get("trend") or "", "value": int(t.get("fanout") or 0)}
             for t in trends
@@ -147,7 +148,7 @@ def _sse(event: str, data: Dict[str, Any]) -> str:
 def insights_stream(req: InsightsRequest) -> StreamingResponse:
     """SSE: phase(neptune) → phase(bedrock) → delta tokens → result event."""
     def stream():
-        yield _sse("phase", {"name": "neptune", "detail": "Trend ↔ Ingredient 집계"})
+        yield _sse("phase", {"name": "neptune", "detail": "트렌드와 성분 연결 집계"})
         trends = _aggregate_trends()
         yield _sse("phase", {"name": "bedrock", "detail": f"Sonnet 5.5 분석 ({len(trends)}개 트렌드)"})
 

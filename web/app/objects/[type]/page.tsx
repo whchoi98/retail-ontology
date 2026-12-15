@@ -2,133 +2,89 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
-import {
-  Package, FlaskConical, HeartPulse, TrendingUp, Tag, Layers, Users, Store,
-  Building2, MessageCircle, MapPin, Boxes, Truck, CalendarClock, PackageOpen,
-  UserCircle, Crown, Megaphone, Receipt, Send, Target, Archive,
-  Network as NetworkIcon, Search as SearchIcon, ChevronRight,
-  PanelRightClose, PanelRightOpen,
-} from 'lucide-react';
+import { PanelRightClose, PanelRightOpen, Search as SearchIcon } from 'lucide-react';
 
 import * as api from '@/lib/api-client';
+import { PageHeader } from '@/components/PageHeader';
+import { DomainGlyph } from '@/components/graph/DomainGlyph';
+import { classBySlug, classMeta, domainOf } from '@/lib/ontology-meta';
+import { fmtInt } from '@/lib/format';
 
 const CytoscapeView = dynamic(
   () => import('@/components/graph/CytoscapeView').then((m) => m.CytoscapeView),
   { ssr: false },
 );
 
-// Per-slug visual identity — must match Sidebar.tsx and CytoscapeView's
-// type-coded styling. Keeping these inline (rather than importing from
-// Sidebar) avoids client-import cycles in the standalone build.
-const TYPE_META: Record<
-  string,
-  { ko: string; desc: string; color: string; icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }> }
-> = {
-  product:    { ko: '상품',     desc: 'GS1 GPC 4-tier brick + 한국 식약처 어댑터', color: '#60a5fa', icon: Package },
-  ingredient: { ko: '성분',     desc: 'INCI + FoodOn aliasing',                    color: '#34d399', icon: FlaskConical },
-  concern:    { ko: '관심사/효능', desc: 'schema.org HealthCondition + 식약처 효능',    color: '#fbbf24', icon: HeartPulse },
-  trend:      { ko: '트렌드',   desc: 'kbeauty / diet / functional / seasonal',    color: '#a78bfa', icon: TrendingUp },
-  brand:      { ko: '브랜드',   desc: 'Manufacturer 산하 브랜드',                  color: '#f472b6', icon: Tag },
-  category:   { ko: '카테고리', desc: 'GS1 GPC brick code',                        color: '#94a3b8', icon: Layers },
-  persona:    { ko: '페르소나', desc: '5 spine + 40 서사형 페르소나 — 임산부/4세아이/캠퍼/...', color: '#fb923c', icon: Users },
-  channel:    { ko: '채널',     desc: '편의점 / 드럭스토어 / 뷰티스토어 / 온라인',    color: '#22d3ee', icon: Store },
-  manufacturer: { ko: '제조사',   desc: '브랜드 산하 제조 법인 — 30개사',             color: '#e879f9', icon: Building2 },
-  review:     { ko: '리뷰',     desc: '페르소나 작성 리뷰 — helpful_count 상위',     color: '#fb7185', icon: MessageCircle },
-  region:     { ko: '지역',     desc: '17 광역시도 + 주요 시군구 (KOSTAT 행정구역코드)', color: '#0ea5e9', icon: MapPin },
-  warehouse:  { ko: '물류센터', desc: '제조사 DC / 채널 RDC / 3PL 허브 / Last-mile', color: '#14b8a6', icon: Boxes },
-  carrier:    { ko: '운송사',   desc: 'CJ대한통운·한진·롯데·우체국·쿠팡·판토스·콜드체인', color: '#06b6d4', icon: Truck },
-  shipment:   { ko: '출하',     desc: '최근 30일 출하 — route + carrier + SKU 묶음', color: '#f59e0b', icon: PackageOpen },
-  event:      { ko: '이벤트',   desc: '명절·날씨·프로모·파업·정전 12건',             color: '#ec4899', icon: CalendarClock },
-  inventory:  { ko: '재고',     desc: '거점별 SKU 재고 — on-hand 팔레트 / 커버 일수 / 온도대', color: '#22c55e', icon: Archive },
-  // Membership / marketing layer
-  member:      { ko: '회원',       desc: '1,000명 합성 회원 — RFM 기반 이탈 위험·LTV 산출', color: '#f97316', icon: UserCircle },
-  tier:        { ko: '회원등급',   desc: 'Bronze / Silver / Gold / VIP — LTV 임계값 + 할인율', color: '#facc15', icon: Crown },
-  campaign:    { ko: '캠페인',     desc: 'acquisition / retention / winback — 채널별 캠페인',  color: '#d946ef', icon: Megaphone },
-  transaction: { ko: '거래',       desc: '회원-상품 구매 이력 (~7.9/회원, ANCHOR 12개월 윈도우)', color: '#38bdf8', icon: Receipt },
-  touchpoint:  { ko: '마케팅 접점', desc: '캠페인 발송·반응 이벤트 — 이메일/푸시/SMS/카카오/방문', color: '#c084fc', icon: Send },
-  // Phase 2B external consumption layer (Scenario M / VIP)
-  industry_category: { ko: '산업 카테고리', desc: '외부 소비 패널 industry-level 카테고리 10종 — Member-HAS_CATEGORY_SPEND·OVERLAPS_WITH-Category 브릿지', color: '#818cf8', icon: Target },
-};
+const LIST_LIMIT = 30;
 
-// Neptune label (graph-side, "Persona") → URL slug ("persona") so a tap
-// on a 1-hop neighbour can fetch detail for that node regardless of which
-// type the page is currently scoped to.
-const LABEL_TO_SLUG: Record<string, string> = {
-  Product: 'product', Ingredient: 'ingredient', Concern: 'concern',
-  Trend: 'trend', Brand: 'brand', Category: 'category', Persona: 'persona',
-  Channel: 'channel', Manufacturer: 'manufacturer', Review: 'review',
-  Region: 'region', Warehouse: 'warehouse', Carrier: 'carrier',
-  Shipment: 'shipment', Event: 'event', Inventory: 'inventory',
-  Member: 'member', MembershipTier: 'tier', Campaign: 'campaign',
-  Transaction: 'transaction', Touchpoint: 'touchpoint',
-  IndustryCategory: 'industry_category',
-};
+function formatValue(v: unknown): string {
+  if (v == null || v === '') return '-';
+  if (typeof v === 'object') return JSON.stringify(v);
+  return String(v);
+}
 
 export default function ObjectTypePage({ params }: { params: { type: string } }) {
-  const meta = TYPE_META[params.type] ?? { ko: params.type, desc: '', color: '#94a3b8', icon: NetworkIcon };
-  const Icon = meta.icon;
+  // Class meta (name, description, domain) comes from lib/ontology-meta.ts, the
+  // one registry the sidebar, the home page and the graph legend also read.
+  const meta = classBySlug(params.type);
+  const typeName = meta?.ko ?? params.type;
+  const domain = domainOf(meta?.label);
 
   const [list, setList] = useState<api.ObjectListResponse | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const [listAttempt, setListAttempt] = useState(0);
   const [filter, setFilter] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // Loaded detail can come from the current type (list selection) or
-  // from any 1-hop neighbour the user taps in the graph. The slug stored
-  // here drives which type-meta is shown in the inspector header.
-  const [detailSlug, setDetailSlug] = useState<string>(params.type);
+  // The detail in view belongs to the page's class (a list pick) or to the
+  // class of a neighbour tapped in the graph; this slug says which.
+  const [detailSlug, setDetailSlug] = useState(params.type);
   const [detail, setDetail] = useState<api.ObjectDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
-  // Inspector pane is collapsible — when collapsed, the graph spans the
-  // full main width (close to 95% of viewport after the global Sidebar).
+  const [detailAttempt, setDetailAttempt] = useState(0);
   const [inspectorOpen, setInspectorOpen] = useState(true);
 
-  // Load list on type change
+  // List: reload when the class changes. `cancelled` drops a response that
+  // lands after the page moved on to another class.
   useEffect(() => {
     let cancelled = false;
-    setList(null); setListError(null); setSelectedId(null); setDetail(null);
-    api.listObjects(params.type, 30)
-      .then((res) => { if (!cancelled) setList(res); })
-      .catch((e) => { if (!cancelled) setListError(e instanceof Error ? e.message : 'list failed'); });
-    return () => { cancelled = true; };
-  }, [params.type]);
-
-  // Reset detailSlug whenever the URL type changes — list selection
-  // always uses the URL type for the detail call.
-  useEffect(() => {
+    setList(null);
+    setListError(null);
+    setSelectedId(null);
+    setDetail(null);
+    setDetailLoading(false);
     setDetailSlug(params.type);
-  }, [params.type]);
-
-  // Load detail when selection changes — uses detailSlug (which can be
-  // params.type for list selection OR a different slug for graph-tap
-  // navigation to a connected node of another type).
-  useEffect(() => {
-    if (!selectedId) { setDetail(null); return; }
-    let cancelled = false;
-    setDetailLoading(true); setDetailError(null); setDetail(null);
-    api.getObjectDetail(detailSlug, selectedId)
-      .then((d) => { if (!cancelled) setDetail(d); })
-      .catch((e) => { if (!cancelled) setDetailError(e instanceof Error ? e.message : 'detail failed'); })
-      .finally(() => { if (!cancelled) setDetailLoading(false); });
+    setFilter('');
+    api.listObjects(params.type, LIST_LIMIT)
+      .then((res) => { if (!cancelled) setList(res); })
+      .catch((e) => { if (!cancelled) setListError(e instanceof Error ? e.message : String(e)); });
     return () => { cancelled = true; };
-  }, [detailSlug, selectedId]);
+  }, [params.type, listAttempt]);
 
-  // Cytoscape tap → load detail for the tapped node by mapping its
-  // Neptune label to the url slug. If we can't map (unknown label),
-  // fall back to the current page type so at least the same-type case
-  // works seamlessly.
-  function handleNodeTap(id: string, label: string | undefined) {
-    const slug = (label && LABEL_TO_SLUG[label]) || params.type;
-    setDetailSlug(slug);
-    setSelectedId(id);
-    if (!inspectorOpen) setInspectorOpen(true);
-  }
-
-  // Auto-select first item once list arrives
+  // Open the first object once the list arrives.
   useEffect(() => {
     if (list && list.items.length && !selectedId) setSelectedId(list.items[0].id);
   }, [list, selectedId]);
+
+  // Detail: a superseded request (two quick picks) can neither draw the first
+  // object under the second one's highlight nor end its loading state early.
+  useEffect(() => {
+    if (!selectedId) { setDetail(null); return; }
+    let cancelled = false;
+    setDetailLoading(true);
+    setDetailError(null);
+    api.getObjectDetail(detailSlug, selectedId)
+      .then((d) => { if (!cancelled) setDetail(d); })
+      .catch((e) => {
+        if (cancelled) return;
+        // Drop the previous object: its title and properties must not sit
+        // under the row that failed to load.
+        setDetail(null);
+        setDetailError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => { if (!cancelled) setDetailLoading(false); });
+    return () => { cancelled = true; };
+  }, [detailSlug, selectedId, detailAttempt]);
 
   const filteredItems = useMemo(() => {
     if (!list) return [];
@@ -139,94 +95,109 @@ export default function ObjectTypePage({ params }: { params: { type: string } })
     );
   }, [list, filter]);
 
+  // A tap re-centres the graph on the tapped object. Classes without an
+  // explorer page (Nutrient, Promotion, Route) have no detail endpoint.
+  function handleNodeTap(id: string, label: string) {
+    const slug = classMeta(label)?.slug;
+    if (!id || !slug) return;
+    setDetailSlug(slug);
+    setSelectedId(id);
+    setInspectorOpen(true);
+  }
+
+  const neighbors = detail
+    ? Object.entries(detail.neighbor_summary).map(([label, count]) => ({
+        label, count, ko: classMeta(label)?.ko ?? label, domain: domainOf(label),
+      }))
+    : [];
+  const detailDomain = detail ? domainOf(detail.label) : domain;
+  const detailTypeName = detail ? classMeta(detail.label)?.ko ?? detail.label : typeName;
+
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="h-14 border-b border-ink-700 bg-ink-900 flex items-center px-6">
-        <div className="text-xs text-ink-400 flex items-center gap-2">
-          <Link href="/" className="hover:text-accent-300">홈</Link>
-          <ChevronRight className="w-3 h-3" />
-          <span>객체 탐색</span>
-          <ChevronRight className="w-3 h-3" />
-          <span className="text-ink-200">{meta.ko}</span>
-        </div>
-        <div className="ml-auto flex items-center gap-2">
-          <span
-            className="text-[10px] font-mono px-1.5 py-0.5 rounded border"
-            style={{ borderColor: `${meta.color}60`, color: meta.color, backgroundColor: `${meta.color}14` }}
-          >
-            {meta.ko === params.type ? params.type : `:${meta.ko}`}
-          </span>
-          {list && (
-            <span className="text-[10px] font-mono text-ink-400">total {list.total}</span>
-          )}
-        </div>
-      </header>
+    <div className="flex min-h-screen flex-col xl:h-screen">
+      <PageHeader
+        title={typeName}
+        meta={meta ? `${meta.label} 노드 상위 ${LIST_LIMIT}개와 1-hop 이웃` : undefined}
+      />
 
       <div
         className={[
-          'flex-1 grid grid-cols-1 min-h-0',
+          'grid min-h-0 flex-1 grid-cols-1 xl:grid-rows-[minmax(0,1fr)]',
           inspectorOpen
-            ? 'xl:grid-cols-[280px_1fr_340px]'
-            : 'xl:grid-cols-[280px_1fr]',
+            ? 'xl:grid-cols-[280px_minmax(0,1fr)_320px]'
+            : 'xl:grid-cols-[280px_minmax(0,1fr)]',
         ].join(' ')}
       >
-        {/* ────── List pane ────── */}
-        <aside className="border-r border-ink-700 bg-ink-900 flex flex-col min-h-0">
-          <div className="p-4 border-b border-ink-700 flex items-center gap-3">
-            <div
-              className="w-9 h-9 rounded-md flex items-center justify-center shrink-0"
-              style={{ backgroundColor: `${meta.color}22`, border: `1px solid ${meta.color}55` }}
-            >
-              <Icon className="w-4 h-4" style={{ color: meta.color }} />
+        {/* List */}
+        <aside className="flex max-h-80 min-h-0 flex-col border-b border-ink-700 bg-ink-900 xl:max-h-none xl:border-b-0 xl:border-r">
+          <div className="px-4 pb-3 pt-4">
+            <div className="flex items-center gap-2 text-xs text-ink-400">
+              <DomainGlyph domain={domain} />
+              <span>{domain.ko}</span>
+              {meta && <span className="tag ml-auto">{meta.label}</span>}
             </div>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-ink-100 truncate">{meta.ko}</div>
-              <div className="text-[10px] text-ink-400 truncate">{meta.desc}</div>
+            {meta?.desc && <p className="mt-2 text-xs leading-5 text-ink-500">{meta.desc}</p>}
+          </div>
+          <div className="border-b border-ink-700 px-4 pb-3">
+            <div className="relative">
+              <SearchIcon
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500"
+                strokeWidth={1.5}
+                aria-hidden
+              />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="이름 또는 ID"
+                aria-label={`${typeName} 필터`}
+                className="field pl-9"
+              />
             </div>
+            {list && (
+              <div className="mt-2 font-mono text-2xs text-ink-500 tabular-nums">
+                {fmtInt(filteredItems.length)} / 전체 {fmtInt(list.total)}
+              </div>
+            )}
           </div>
-          <div className="px-3 py-2 border-b border-ink-700 relative">
-            <SearchIcon className="absolute left-5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-ink-500" />
-            <input
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder={`${meta.ko} 필터…`}
-              className="w-full rounded bg-ink-800 border border-ink-700 text-xs pl-8 pr-3 py-1.5 text-ink-100 outline-none focus:border-accent-500 placeholder:text-ink-500"
-            />
-          </div>
-          <ul className="flex-1 overflow-y-auto">
+          <ul className="flex-1 overflow-y-auto py-1">
             {listError && (
-              <li className="m-3 p-3 rounded text-xs bg-red-500/10 border border-red-500/30 text-red-300">
-                {listError}
+              <li className="notice notice-bad m-3 flex flex-col gap-2" role="alert">
+                <span className="break-words">목록을 불러오지 못했습니다. {listError}</span>
+                <button type="button" onClick={() => setListAttempt((n) => n + 1)} className="btn btn-sm btn-secondary self-start">
+                  다시 시도
+                </button>
               </li>
             )}
-            {!list && !listError && (
-              <li className="text-xs text-ink-500 italic p-4">로딩 중…</li>
-            )}
+            {!list && !listError && <li className="px-4 py-3 text-xs text-ink-500">목록을 불러오는 중</li>}
             {list && filteredItems.length === 0 && (
-              <li className="text-xs text-ink-500 italic p-4">검색 결과 없음</li>
+              <li className="px-4 py-3 text-xs text-ink-500">
+                {list.items.length === 0 ? '적재된 객체가 없습니다' : '일치하는 객체가 없습니다'}
+              </li>
             )}
             {filteredItems.map((it) => {
-              const active = it.id === selectedId;
+              const active = it.id === selectedId && detailSlug === params.type;
               return (
-                <li key={it.id}>
+                <li key={it.id} className="px-2">
                   <button
+                    type="button"
                     onClick={() => { setDetailSlug(params.type); setSelectedId(it.id); }}
+                    aria-current={active ? 'true' : undefined}
                     className={[
-                      'w-full text-left px-4 py-2.5 border-b border-ink-700/40 transition',
-                      active
-                        ? 'bg-accent-500/10 border-l-2 border-l-accent-500'
-                        : 'hover:bg-ink-800',
+                      'flex h-12 w-full flex-col justify-center rounded-md px-2 text-left transition-colors',
+                      active ? 'bg-ink-800 shadow-[inset_0_1px_0_rgb(255_255_255/0.05)]' : 'hover:bg-ink-800/60',
                     ].join(' ')}
                   >
-                    <div className={`text-sm font-medium truncate ${active ? 'text-accent-200' : 'text-ink-100'}`}>
+                    <span className={`block w-full truncate text-sm text-ink-100 ${active ? 'font-medium' : ''}`}>
                       {it.name}
-                    </div>
-                    <div className="flex items-center justify-between mt-0.5">
-                      <span className="text-[10px] font-mono text-ink-500 truncate">{it.id}</span>
+                    </span>
+                    <span className="flex w-full items-center justify-between gap-2">
+                      <span className="truncate font-mono text-2xs text-ink-500">{it.id}</span>
                       {it.rank_score > 0 && (
-                        <span className="text-[10px] font-mono text-ink-400">·{it.rank_score}</span>
+                        <span className="font-mono text-2xs text-ink-500 tabular-nums" title="목록 순위 점수">
+                          {it.rank_score}
+                        </span>
                       )}
-                    </div>
+                    </span>
                   </button>
                 </li>
               );
@@ -234,117 +205,113 @@ export default function ObjectTypePage({ params }: { params: { type: string } })
           </ul>
         </aside>
 
-        {/* ────── Graph canvas (1-hop neighborhood) ────── */}
-        <section className="relative min-h-[600px] xl:min-h-0 p-4 flex flex-col">
-          {/* Toolbar row — breadcrumb on the left, inspector toggle on the
-              right. Inline (not absolute-positioned) so the button doesn't
-              overlap with the cytoscape canvas's own density toggle and
-              clicks always reach React, not the cytoscape stacking context. */}
-          <div className="mb-2 flex items-center gap-2 text-xs flex-wrap">
+        {/* Graph: the 1-hop neighbourhood of the object in view */}
+        <section className="relative flex min-h-[560px] flex-col gap-3 p-4 xl:min-h-0">
+          <div className="flex h-8 min-w-0 items-center gap-3">
             {detail ? (
               <>
-                <span
-                  className="px-1.5 py-0.5 rounded font-mono text-[10px] border"
-                  style={{ borderColor: `${meta.color}60`, color: meta.color, backgroundColor: `${meta.color}14` }}
-                >
-                  {detail.label}
+                <span className="flex shrink-0 items-center gap-2 text-xs text-ink-400">
+                  <DomainGlyph domain={detailDomain} />
+                  {detailTypeName}
                 </span>
-                <span className="text-ink-100 font-semibold truncate">{detail.name}</span>
-                <span className="font-mono text-[10px] text-ink-500 truncate">{detail.id}</span>
-                {Object.entries(detail.neighbor_summary).slice(0, 6).map(([lbl, cnt]) => (
-                  <span
-                    key={lbl}
-                    className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-ink-800 text-ink-300 border border-ink-700"
-                  >
-                    {lbl} ·{cnt}
-                  </span>
-                ))}
+                <span className="truncate text-sm font-medium text-ink-100">{detail.name}</span>
+                <span className="sku-tag shrink">{detail.id}</span>
               </>
             ) : (
-              <span className="text-ink-500 italic">객체를 선택하세요</span>
+              <span className="text-sm text-ink-500">객체를 선택하세요</span>
             )}
             <button
               type="button"
               onClick={() => setInspectorOpen((v) => !v)}
-              className="ml-auto px-2.5 py-1 text-xs rounded-md border border-ink-600 bg-ink-800 text-ink-200 hover:bg-ink-700 hover:border-accent-500/60 flex items-center gap-1.5"
-              title={inspectorOpen ? '속성 패널 접기 — 그래프 전체 너비' : '속성 패널 펴기'}
+              aria-expanded={inspectorOpen}
+              className="btn btn-sm btn-secondary ml-auto shrink-0"
             >
-              {inspectorOpen ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />}
+              {inspectorOpen
+                ? <PanelRightClose strokeWidth={1.5} aria-hidden />
+                : <PanelRightOpen strokeWidth={1.5} aria-hidden />}
               {inspectorOpen ? '속성 접기' : '속성 펴기'}
             </button>
           </div>
 
           {detailLoading && (
-            <div className="flex-1 flex items-center justify-center text-sm text-ink-400">
-              그래프 로딩 중…
+            <div className="flex flex-1 items-center justify-center gap-2 text-sm text-ink-400">
+              <span className="live-dot" aria-hidden /> 그래프를 불러오는 중
             </div>
           )}
           {detailError && !detailLoading && (
-            <div className="m-3 p-3 rounded text-sm bg-red-500/10 border border-red-500/30 text-red-300">
-              {detailError}
+            <div className="notice notice-bad flex items-center gap-3" role="alert">
+              <span className="min-w-0 flex-1 break-words">객체를 불러오지 못했습니다. {detailError}</span>
+              <button type="button" onClick={() => setDetailAttempt((n) => n + 1)} className="btn btn-sm btn-secondary shrink-0">
+                다시 시도
+              </button>
             </div>
           )}
-          {!detailLoading && detail && (
-            <div className="flex-1 min-h-[600px]">
+          {!detailLoading && !detailError && detail && (
+            <div className="min-h-0 flex-1">
               <CytoscapeView
-                subgraph={detail.subgraph}
-                wowNodeIds={[selectedId ?? '']}
-                height={Math.max(600, typeof window !== 'undefined' ? window.innerHeight - 240 : 700)}
+                graph={detail.subgraph}
+                anchorIds={[detail.id]}
                 onNodeTap={handleNodeTap}
+                height="100%"
+                detail={false}
+                hint="노드를 누르면 그 객체를 중심으로 다시 표시합니다"
               />
             </div>
           )}
           {!detailLoading && !detail && !detailError && (
-            <div className="flex-1 flex items-center justify-center text-sm text-ink-500">
-              좌측에서 객체를 선택하면 1-hop 관계 그래프가 표시됩니다.
+            <div className="flex flex-1 items-center justify-center text-sm text-ink-500">
+              왼쪽 목록에서 객체를 선택하면 1-hop 관계 그래프를 표시합니다
             </div>
           )}
         </section>
 
-        {/* ────── Inspector pane (collapsible) ────── */}
+        {/* Inspector */}
         {inspectorOpen && (
-        <aside className="border-l border-ink-700 bg-ink-900 flex flex-col min-h-0">
-          {detail ? (
-            <>
-              <div className="p-4 border-b border-ink-700">
-                <div className="text-[10px] uppercase tracking-wider text-ink-400 mb-0.5">{detail.label}</div>
-                <h2 className="text-base font-bold text-ink-50 leading-tight">{detail.name}</h2>
-                <div className="text-[11px] font-mono text-ink-500 mt-1 truncate">id: {detail.id}</div>
-                {Object.keys(detail.neighbor_summary).length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {Object.entries(detail.neighbor_summary).map(([lbl, cnt]) => (
-                      <span
-                        key={lbl}
-                        className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-ink-800 text-ink-300 border border-ink-700"
-                      >
-                        {lbl} ·{cnt}
-                      </span>
-                    ))}
+          <aside className="flex min-h-0 flex-col border-t border-ink-700 bg-ink-900 xl:border-l xl:border-t-0">
+            {detail ? (
+              <div className="flex-1 overflow-y-auto">
+                <div className="border-b border-ink-700 p-4">
+                  <div className="flex items-center gap-2 text-xs text-ink-400">
+                    <DomainGlyph domain={detailDomain} />
+                    {detailTypeName}
+                  </div>
+                  <h2 className="mt-1 break-words text-base font-medium leading-6 text-ink-100">{detail.name}</h2>
+                  <div className="mt-2"><span className="sku-tag">{detail.id}</span></div>
+                </div>
+
+                {neighbors.length > 0 && (
+                  <div className="border-b border-ink-700 p-4">
+                    <div className="label mb-2">연결된 객체</div>
+                    <ul>
+                      {neighbors.map((n) => (
+                        <li key={n.label} className="flex h-7 items-center gap-2 text-xs">
+                          <DomainGlyph domain={n.domain} />
+                          <span className="flex-1 truncate text-ink-100">{n.ko}</span>
+                          <span className="font-mono text-2xs text-ink-400 tabular-nums">{fmtInt(n.count)}</span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 )}
-              </div>
-              <div className="flex-1 overflow-y-auto p-4">
-                <div className="text-[10px] uppercase tracking-wider text-ink-400 mb-2">속성</div>
-                <ul className="space-y-2">
-                  {Object.entries(detail.properties).map(([k, v]) => (
-                    <li key={k} className="text-xs">
-                      <div className="text-ink-400 font-mono text-[10px]">{k}</div>
-                      <div className="text-ink-100 break-words">
-                        {typeof v === 'object' && v !== null
-                          ? JSON.stringify(v)
-                          : String(v ?? '—')}
+
+                <div className="p-4">
+                  <div className="label mb-2">속성</div>
+                  <dl className="space-y-3">
+                    {Object.entries(detail.properties).map(([k, v]) => (
+                      <div key={k}>
+                        <dt className="font-mono text-2xs text-ink-500">{k}</dt>
+                        <dd className="break-words text-xs leading-5 text-ink-100">{formatValue(v)}</dd>
                       </div>
-                    </li>
-                  ))}
-                </ul>
+                    ))}
+                  </dl>
+                </div>
               </div>
-            </>
-          ) : (
-            <div className="flex-1 flex items-center justify-center text-sm text-ink-500 italic px-4 text-center">
-              선택된 객체의 속성과 인접 통계가 여기에 표시됩니다.
-            </div>
-          )}
-        </aside>
+            ) : (
+              <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-ink-500">
+                선택한 객체의 속성과 연결된 객체 수를 표시합니다
+              </div>
+            )}
+          </aside>
         )}
       </div>
     </div>

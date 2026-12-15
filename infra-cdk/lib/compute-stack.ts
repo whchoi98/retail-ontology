@@ -304,6 +304,43 @@ export class ComputeStack extends Stack {
       resources: [`arn:aws:logs:${this.region}:${this.account}:log-group:/aws/ecs/${namePrefix}/*`],
     }));
 
+    // /api/ops/resources: one describe call per resource this demo runs on.
+    // Read-only, and each statement names this deployment's own resources.
+    // The CloudFront and Cognito reads are granted in EdgeStack, next to the
+    // resources they name (that stack depends on this one).
+    //
+    // Service ARNs are spelled out, not taken from the services: a reference
+    // would make the role's policy depend on the service that depends on the role.
+    apiTaskRole.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'InfraStatusEcsServices',
+      actions: ['ecs:DescribeServices'],
+      resources: ['api', 'web'].map((service) =>
+        `arn:aws:ecs:${this.region}:${this.account}:service/${namePrefix}-cluster/${namePrefix}-${service}`),
+    }));
+    // Neptune's management API is the RDS one, so one statement covers both
+    // clusters. Their identifiers are fixed in DataStack.
+    apiTaskRole.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'InfraStatusDbClusters',
+      actions: ['rds:DescribeDBClusters'],
+      resources: ['neptune', 'aurora'].map((cluster) =>
+        `arn:aws:rds:${this.region}:${this.account}:cluster:${namePrefix}-${cluster}`),
+    }));
+    // BatchGetCollection has no resource type; the collection name is a condition key.
+    apiTaskRole.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'InfraStatusSearchCollection',
+      actions: ['aoss:BatchGetCollection'],
+      resources: ['*'],
+      conditions: { StringEquals: { 'aoss:collection': `${namePrefix}-os` } },
+    }));
+    // GetMetricData has no resource-level permission: this is a read of any
+    // metric in the account. The page asks for ServerlessDatabaseCapacity of
+    // the two clusters only.
+    apiTaskRole.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'InfraStatusCapacityMetric',
+      actions: ['cloudwatch:GetMetricData'],
+      resources: ['*'],
+    }));
+
     // -------------------------------------------------------------------
     // 5. OS Serverless data access policy for api task role
     // -------------------------------------------------------------------
@@ -415,7 +452,7 @@ export class ComputeStack extends Stack {
         BEDROCK_RERANKER_INFERENCE_PROFILE_ARN:
           `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/cohere.rerank-v3`,
         BEDROCK_CHAT_MODEL_ID: 'global.anthropic.claude-sonnet-5-5',
-        BEDROCK_CHAT_MODEL_ID_LITE: 'global.anthropic.claude-haiku-4-5-20251001-v1:0',
+        BEDROCK_CHAT_MODEL_ID_LITE: 'global.anthropic.claude-haiku-5-5',
         RAW_DOCS_BUCKET: rawDocsBucket.bucketName,
         UPLOADS_BUCKET: uploadsBucket.bucketName,
         // Origin auth: API rejects requests without matching X-Origin-Auth-Token

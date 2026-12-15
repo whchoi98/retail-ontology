@@ -134,6 +134,52 @@ they are listed because they are broader than a production baseline.
 - **Cognito `ALLOW_USER_PASSWORD_AUTH`** on the app client: enabled out of
   band for CLI `initiate-auth` testing; nothing in the repo uses it. Set
   `authFlows.userPassword: false` in `edge-stack.ts` to drop it.
+- **Resource state reads** (added 2026-12-15, [ADR-0020](docs/decisions/0020-ops-console-reads-resource-state.md)),
+  for `/api/ops/resources` and `/api/ops/stores`. All read-only:
+  `ecs:DescribeServices` on the two service ARNs, `rds:DescribeDBClusters`
+  on the Neptune and Aurora cluster ARNs, `aoss:BatchGetCollection` on `*`
+  with the collection name as a condition, `cloudfront:GetDistribution` on
+  this distribution (never `ListDistributions`, which returns every
+  distribution's origin headers), `cognito-idp:DescribeUserPool` on this
+  pool, `ssm:GetParameter` on the distribution-id parameter, and
+  `cloudwatch:GetMetricData` on `*` (the action has no resource-level
+  permission, so the role can read any metric in the account; the code asks
+  for `ServerlessDatabaseCapacity` of the two clusters). The responses carry
+  names and states only: no ARN, no endpoint, nothing from the origin
+  configuration.
+- **Aurora master secret**: the document store (§5) connects with the
+  cluster's master secret, which the role could already read. Production
+  fix: a database user limited to the `ontology_docs` table.
+
+## 5. Saved queries run through a read-only gateway (added 2026-12-15)
+
+Competency questions and metrics hold openCypher that a user typed, and the
+chat agent can run a stored metric ([ADR-0019](docs/decisions/0019-definitions-on-a-read-only-gateway.md)).
+
+- **The gateway is the only wall.** The API task role can write to and
+  delete from Neptune (§4), so IAM does not stop a saved query from writing.
+  `api/services/cypher_guard.py:blocked_clause` refuses a query that does
+  not start with `MATCH`, `OPTIONAL MATCH`, `WITH`, `UNWIND` or `RETURN`,
+  that holds a write clause anywhere (also checked with comments and
+  backticks stripped), any `CALL`, or a `\u` escape. Results are capped at
+  100 rows and 32 kB. `tests/test_cypher_guard.py` holds the refusals.
+  Production fix: a read-only role for this path (needs the loader on its
+  own task role first).
+- **The agent cannot pass Cypher.** `metric_run` takes a metric id and
+  parameter values; values are bound as parameters, never interpolated.
+- **Ownership is not enforced in demo mode.** A definition is changed and
+  deleted only by the user who created it, and the actor is the verified
+  Cognito `sub`. With `DEMO_PUBLIC_MODE=true` the API sees no principal:
+  every caller is `anonymous`, so anyone who passes the edge can edit or
+  delete any user-created definition. Built-in definitions cannot be
+  deleted.
+- **The suggestion call** sends the question to Bedrock after a guardrail
+  check; a question the guardrail blocked, or could not check, is answered
+  by the keyword route and never reaches the model.
+- **The document store** keeps definitions, comments and run history in
+  Aurora (`ontology_docs`), encrypted with the cluster key, over TLS
+  (`sslmode=require`). Run history keeps up to three sample rows per run, so
+  it can hold values read from the graph.
 
 ## Decision log
 
@@ -147,5 +193,9 @@ they are listed because they are broader than a production baseline.
 | 6 | No ALB access logs | MED | Accepted, deferred | Forensics need |
 | 7 | Task-role wildcards (inference profiles, Code Interpreter `*`, loader write access) | LOW | Accepted, see § 4 | Production deployment |
 | 8 | Cognito `ALLOW_USER_PASSWORD_AUTH` | LOW | Accepted (testing convenience) | Real users |
+| 9 | Saved queries guarded by a text check only; the API role can write to Neptune | MED | Accepted, see § 5 | Separate loader task role |
+| 10 | Definition ownership not enforced under `DEMO_PUBLIC_MODE` | LOW | Accepted, shared demo data | API auth enforced |
+| 11 | Document store on the Aurora master secret | LOW | Accepted | Production deployment |
+| 12 | `cloudwatch:GetMetricData` on `*` for the status page | LOW | Accepted, read-only | Production deployment |
 
 Tracked: `~/.claude/projects/.../memory/agentcore_gotchas.md` and this file.

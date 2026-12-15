@@ -92,7 +92,9 @@ class PriceCandidate(BaseModel):
 
 
 class PriceCompareRequest(BaseModel):
-    q: str
+    # Bounded like the search query it is passed to (the form's maxLength
+    # mirrors it: web/lib/input-limits.ts).
+    q: str = Field(min_length=1, max_length=500)
     persona: Optional[str] = None
     top_k: int = Field(default=3, ge=1, le=10)
 
@@ -186,7 +188,7 @@ def _best_channel(channels: List[ChannelPrice], persona_label: Optional[str]) ->
         parts.append(f"{top.discount_pct}% 할인 중")
     if not parts:
         parts.append("재고 있음")
-    return top.channel_id, " · ".join(parts)
+    return top.channel_id, ", ".join(parts)
 
 
 @router.post("/price/compare", response_model=PriceCompareResponse)

@@ -1,9 +1,12 @@
-"""Bedrock request-shape and agent-loop regressions (Sonnet 5.5 migration).
+"""Bedrock request-shape and agent-loop regressions (5.5 model line).
 
-Verified live on 2026-10-24 against Bedrock Converse: Sonnet 5.5 returns a
+Verified live against Bedrock Converse: Sonnet 5.5 returns a
 ValidationException for a non-default `temperature` and for forced
-`toolChoice` (`tool` / `any`); Haiku 4.5 rejects `output_config.effort`.
-These tests keep every Converse call site inside those limits without AWS.
+`toolChoice` (`tool` / `any`); Haiku 4.5 rejects `output_config.effort`
+(2026-10-24). Haiku 5.5 accepts `effort` and rejects `temperature` the same
+way Sonnet 5.5 does (2026-12-13).
+These tests keep every Converse call site inside those limits without AWS,
+and keep every Claude model id in the repo on a 5.5 global inference profile.
 """
 from __future__ import annotations
 
@@ -11,6 +14,7 @@ import ast
 import datetime as dt
 import json
 import pathlib
+import re
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -29,9 +33,71 @@ def test_converse_params_sends_effort_and_no_sampling_for_sonnet_55():
     assert p["additionalModelRequestFields"] == {"output_config": {"effort": "medium"}}
 
 
+def test_converse_params_sends_effort_for_haiku_55():
+    p = converse_params("global.anthropic.claude-haiku-5-5", max_tokens=1024)
+    assert p["inferenceConfig"] == {"maxTokens": 1024}
+    assert p["additionalModelRequestFields"] == {"output_config": {"effort": "low"}}
+
+
 def test_converse_params_omits_effort_for_haiku_45():
-    p = converse_params("global.anthropic.claude-haiku-4-5-20251001-v1:0", max_tokens=64)
+    # No call site uses Haiku 4.5 any more; the guard stays for an operator who
+    # points BEDROCK_CHAT_MODEL_ID_LITE back at it.
+    p = converse_params("global.anthropic." + "claude-haiku-4-5-20251001-v1:0", max_tokens=64)
     assert "additionalModelRequestFields" not in p
+
+
+# ─── model ids ───────────────────────────────────────────────────────────
+
+ALLOWED_CLAUDE_IDS = {"global.anthropic.claude-sonnet-5-5", "global.anthropic.claude-haiku-5-5"}
+_CLAUDE_ID = re.compile(r"[a-z.]*anthropic\.claude-[a-z0-9.:-]+")
+MODEL_ID_FILES = [
+    *sorted((ROOT / "api").rglob("*.py")),
+    *sorted((ROOT / "data").rglob("*.py")),
+    *sorted((ROOT / "scripts").glob("*.py")),
+    *sorted((ROOT / "scripts").glob("*.sh")),
+    *sorted((ROOT / "infra-cdk" / "lib").glob("*.ts")),
+    ROOT / ".env.example",
+]
+
+
+def test_every_claude_model_id_is_a_55_global_profile():
+    """A bare regional id or an older model would silently change cost, limits
+    and the request shape (`temperature`, `effort`) of the call that uses it."""
+    found = {}
+    for path in MODEL_ID_FILES:
+        if not path.exists():
+            continue
+        for model_id in _CLAUDE_ID.findall(path.read_text(encoding="utf-8")):
+            found.setdefault(model_id.rstrip(".:"), set()).add(str(path.relative_to(ROOT)))
+    assert found, "no Claude model id found — the scan is looking in the wrong place"
+    unexpected = {mid: sorted(paths) for mid, paths in found.items() if mid not in ALLOWED_CLAUDE_IDS}
+    assert not unexpected, unexpected
+
+
+def test_model_defaults_are_sonnet_and_haiku_55():
+    from api.config import Settings
+
+    fields = Settings.model_fields
+    assert fields["bedrock_chat_model_id"].default == "global.anthropic.claude-sonnet-5-5"
+    assert fields["bedrock_chat_model_id_lite"].default == "global.anthropic.claude-haiku-5-5"
+
+
+def test_rag_answer_passes_the_lite_profile_id_unwrapped():
+    """A `global.` id is an inference profile. Wrapped in a `foundation-model/`
+    ARN, RetrieveAndGenerate fails while resolving the profile."""
+    from api.services import kb
+
+    runtime = MagicMock()
+    runtime.retrieve_and_generate.return_value = {"output": {"text": "ok"}}
+    with patch.object(kb, "bedrock_agent_runtime", return_value=runtime):
+        kb.rag_answer("민감성 피부용 선크림", session_id="s-1", top_k=3)
+
+    kwargs = runtime.retrieve_and_generate.call_args.kwargs
+    cfg = kwargs["retrieveAndGenerateConfiguration"]["knowledgeBaseConfiguration"]
+    assert cfg["modelArn"] == kb.get_settings().bedrock_chat_model_id_lite
+    assert "foundation-model" not in cfg["modelArn"]
+    assert cfg["retrievalConfiguration"]["vectorSearchConfiguration"] == {"numberOfResults": 3}
+    assert kwargs["sessionId"] == "s-1"
 
 
 def _converse_calls(path: pathlib.Path):

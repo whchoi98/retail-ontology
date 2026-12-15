@@ -2,77 +2,394 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+  Design tokens as CSS variables — the same values as tailwind.config.ts, for
+  the component classes below and for anything drawn outside Tailwind.
+
+    surfaces  ink-975 sidebar, canvas · ink-950 page · ink-900 card · ink-800 raised
+    hairline  ink-700 (hover: ink-600)
+    text      ink-100 primary · ink-400 secondary · ink-500 muted
+    accent    selection, links, focus ring — never a surface
+    status    ok / warn / bad — only where the colour carries a state
+*/
 :root {
-  --foreground: 17 24 39;
-  --background: 248 250 252;
-  --muted: 100 116 139;
-  --border: 226 232 240;
+  --color-ink-50: #f5f5f6;
+  --color-ink-100: #ededed;
+  --color-ink-200: #dadadd;
+  --color-ink-300: #bcbcc1;
+  --color-ink-400: #a1a1a6;
+  --color-ink-500: #85858b;
+  --color-ink-600: #3a3a3e;
+  --color-ink-700: #2b2b2e;
+  --color-ink-800: #232325;
+  --color-ink-900: #19191b;
+  --color-ink-950: #141415;
+  --color-ink-975: #0f0f10;
+
+  --color-accent-200: #bcd3f7;
+  --color-accent-300: #95b9f1;
+  --color-accent-400: #6c9ce8;
+  --color-accent-500: #4a80dc;
+
+  --color-ok: #4cc38a;
+  --color-warn: #e0a53a;
+  --color-bad: #f0676a;
+
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --foreground: 248 250 252;
-    --background: 15 23 42;
-    --muted: 148 163 184;
-    --border: 30 41 59;
+@layer base {
+  body {
+    @apply bg-ink-950 text-ink-100;
+    font-variant-numeric: tabular-nums;
+    /* Korean wraps at spaces, so a line never ends in one stray syllable.
+       A token longer than its box (an id, a URL) may still break. */
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--color-accent-500) 35%, transparent);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-ink-500);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent-400);
+    outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-ink-700) transparent;
   }
 }
 
-body {
-  background-color: rgb(var(--background));
-  color: rgb(var(--foreground));
+/*
+  Component classes. Utilities still win over them (`btn w-full`), so a page
+  composes: `btn btn-primary`, `btn btn-secondary btn-sm`, `field`, `card`,
+  `tag`, `sku-tag`, `badge badge-ok`, `label`, `chip`, `notice`, `seg`.
+*/
+@layer components {
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    height: 2.25rem;
+    padding: 0 1rem;
+    border-radius: var(--radius-md);
+    border: 1px solid transparent;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background-color 150ms var(--ease), border-color 150ms var(--ease),
+      color 150ms var(--ease), transform 150ms var(--ease);
+  }
+  .btn:active:not(:disabled) { transform: scale(0.98); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn > svg { width: 1rem; height: 1rem; flex-shrink: 0; }
+
+  .btn-sm { height: 2rem; padding: 0 0.75rem; font-size: 0.75rem; line-height: 1rem; gap: 0.375rem; }
+  .btn-sm > svg { width: 0.875rem; height: 0.875rem; }
+
+  /* Primary: off-white fill, dark text. The accent stays out of it. */
+  .btn-primary { background-color: var(--color-ink-100); color: var(--color-ink-950); }
+  .btn-primary:hover:not(:disabled) { background-color: #ffffff; }
+
+  .btn-secondary {
+    background-color: var(--color-ink-800);
+    border-color: var(--color-ink-700);
+    color: var(--color-ink-100);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  }
+  .btn-secondary:hover:not(:disabled) { background-color: var(--color-ink-700); border-color: var(--color-ink-600); }
+
+  .btn-ghost { color: var(--color-ink-400); }
+  .btn-ghost:hover:not(:disabled) { background-color: var(--color-ink-800); color: var(--color-ink-100); }
+
+  .btn-danger { background-color: transparent; border-color: color-mix(in srgb, var(--color-bad) 40%, transparent); color: var(--color-bad); }
+  .btn-danger:hover:not(:disabled) { background-color: color-mix(in srgb, var(--color-bad) 12%, transparent); }
+
+  /* Text input, select, textarea. */
+  .field {
+    width: 100%;
+    height: 2.25rem;
+    padding: 0 0.75rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-ink-700);
+    background-color: var(--color-ink-800);
+    color: var(--color-ink-100);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    outline: none;
+    transition: border-color 150ms var(--ease);
+  }
+  .field:hover { border-color: var(--color-ink-600); }
+  .field:focus { border-color: var(--color-accent-400); }
+  .field:disabled { opacity: 0.5; cursor: not-allowed; }
+  textarea.field { height: auto; padding: 0.5rem 0.75rem; }
+  .field-sm { height: 2rem; padding: 0 0.5rem; font-size: 0.75rem; line-height: 1rem; }
+
+  .card {
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--color-ink-700);
+    background-color: var(--color-ink-900);
+  }
+
+  /* Section label: sentence case, no tracking. */
+  .label {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    color: var(--color-ink-500);
+  }
+
+  /* Quiet meta chip: counts, tech names, a scenario letter. */
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    height: 1.25rem;
+    padding: 0 0.375rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-ink-700);
+    background-color: var(--color-ink-800);
+    color: var(--color-ink-400);
+    font-family: var(--font-code), ui-monospace, monospace;
+    font-size: 0.6875rem;
+    line-height: 1rem;
+    white-space: nowrap;
+  }
+
+  /* The SKU tag: every entity id and standard code wears it — a shelf label
+     with its barcode. This product's one signature detail; don't use it for
+     anything that isn't an identifier. */
+  .sku-tag {
+    /* inline-block, not inline-flex: text-overflow only ellipsizes the text
+       of a block container, and a long id in a narrow card must end in "…". */
+    display: inline-block;
+    max-width: 100%;
+    height: 1.25rem;
+    padding: 0 0.375rem 0 1.375rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-ink-700);
+    /* Five bars of a barcode: 1 2 1 1 2 px wide, 1px apart (ink-500). */
+    background: var(--color-ink-800) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 10' fill='%2385858b'%3E%3Cpath d='M0 0h1v10H0zM2 0h2v10H2zM5 0h1v10H5zM7 0h1v10H7zM9 0h2v10H9z'/%3E%3C/svg%3E") no-repeat 0.3125rem center / 0.6875rem 0.625rem;
+    color: var(--color-ink-300);
+    font-family: var(--font-code), ui-monospace, monospace;
+    font-size: 0.6875rem;
+    line-height: calc(1.25rem - 2px);
+    vertical-align: middle;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Status badge — only where the colour is the state. */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    height: 1.25rem;
+    padding: 0 0.375rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-ink-700);
+    background-color: var(--color-ink-800);
+    color: var(--color-ink-400);
+    font-size: 0.6875rem;
+    line-height: 1rem;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .badge-ok   { color: var(--color-ok);   border-color: color-mix(in srgb, var(--color-ok) 28%, transparent);   background-color: color-mix(in srgb, var(--color-ok) 10%, transparent); }
+  .badge-warn { color: var(--color-warn); border-color: color-mix(in srgb, var(--color-warn) 28%, transparent); background-color: color-mix(in srgb, var(--color-warn) 10%, transparent); }
+  .badge-bad  { color: var(--color-bad);  border-color: color-mix(in srgb, var(--color-bad) 28%, transparent);  background-color: color-mix(in srgb, var(--color-bad) 10%, transparent); }
+
+  /* Suggestion / sample row: a full-width button that fills a form. */
+  .chip {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 2.25rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-ink-700);
+    background-color: var(--color-ink-900);
+    color: var(--color-ink-100);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    text-align: left;
+    transition: background-color 150ms var(--ease), border-color 150ms var(--ease);
+  }
+  .chip:hover:not(:disabled) { background-color: var(--color-ink-800); border-color: var(--color-ink-600); }
+  .chip:disabled { opacity: 0.5; cursor: not-allowed; }
+  /* A sample that sits in a wrapping row instead of a column. */
+  .chip-inline { display: inline-flex; width: auto; min-height: 2rem; padding: 0.25rem 0.75rem; font-size: 0.75rem; line-height: 1rem; }
+
+  /* Segmented control: a row of options where one is on (`aria-pressed`). */
+  .seg {
+    display: inline-flex;
+    padding: 0.125rem;
+    gap: 0.125rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-ink-700);
+    background-color: var(--color-ink-900);
+  }
+  .seg > button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    height: 1.75rem;
+    padding: 0 0.625rem;
+    border-radius: 0.375rem;
+    color: var(--color-ink-400);
+    font-size: 0.75rem;
+    line-height: 1rem;
+    white-space: nowrap;
+    transition: background-color 150ms var(--ease), color 150ms var(--ease);
+  }
+  .seg > button:hover { color: var(--color-ink-100); }
+  .seg > button[aria-pressed='true'],
+  .seg > button[aria-selected='true'] {
+    background-color: var(--color-ink-800);
+    color: var(--color-ink-100);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  }
+  .seg > button > svg { width: 0.875rem; height: 0.875rem; flex-shrink: 0; }
+
+  /* Inline notices. */
+  .notice {
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-ink-700);
+    background-color: var(--color-ink-900);
+    color: var(--color-ink-400);
+    font-size: 0.75rem;
+    line-height: 1.125rem;
+  }
+  .notice-warn { color: var(--color-warn); border-color: color-mix(in srgb, var(--color-warn) 28%, transparent); background-color: color-mix(in srgb, var(--color-warn) 8%, transparent); }
+  .notice-bad  { color: var(--color-bad);  border-color: color-mix(in srgb, var(--color-bad) 28%, transparent);  background-color: color-mix(in srgb, var(--color-bad) 8%, transparent); }
+
+  /* Data table: hairline rows, muted header, numbers right-aligned by the page.
+     Cells are matched through :where() so a utility on a cell (text-bad,
+     text-right) wins over these defaults. */
+  .table { width: 100%; border-collapse: collapse; font-size: 0.75rem; line-height: 1rem; }
+  .table :where(th) {
+    height: 2rem;
+    padding: 0 0.75rem;
+    border-bottom: 1px solid var(--color-ink-700);
+    color: var(--color-ink-500);
+    font-weight: 500;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .table :where(td) {
+    height: 2.25rem;
+    padding: 0.375rem 0.75rem;
+    border-bottom: 1px solid var(--color-ink-700);
+    color: var(--color-ink-100);
+  }
+  .table tbody tr:last-child td { border-bottom: none; }
+  .table tbody tr.is-row:hover td { background-color: var(--color-ink-800); }
+  .table tbody tr[aria-selected='true'] td { background-color: var(--color-ink-800); }
+  .table .num { text-align: right; white-space: nowrap; font-family: var(--font-code), ui-monospace, monospace; }
+
+  /* A thin bar for one share or score inside a row; the page sets the width. */
+  .meter { height: 0.25rem; border-radius: 9999px; background-color: var(--color-ink-700); overflow: hidden; }
+  .meter > span { display: block; height: 100%; border-radius: 9999px; background-color: var(--color-ink-300); }
+
+  /* Something is running right now (a stream, a search). Never decoration. */
+  .live-dot {
+    flex-shrink: 0;
+    width: 0.375rem;
+    height: 0.375rem;
+    border-radius: 9999px;
+    background-color: var(--color-accent-400);
+    animation: pulse_soft 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+
+  /* Menus and popovers: fade and rise 6px from where they open. */
+  .pop-in { animation: pop-in 180ms var(--ease); }
+
+  /* The graph box is a container: the hint under the canvas shows only when
+     the box is wide enough for it. */
+  .graph-box { container-type: inline-size; }
+  .graph-hint { display: none; }
+  @container (min-width: 48rem) {
+    .graph-hint { display: block; }
+  }
 }
 
-/* Chat / insights answer rendering — applied as the wrapper class for
- * <ReactMarkdown remarkPlugins={[remarkGfm]}>. Tuned for dense chat
- * bubbles + the MD insight panel. Targets descendant elements rendered
- * by react-markdown: p / strong / em / ul / ol / li / code / pre /
- * blockquote / table / a / h1-h6.
- */
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pop-in { animation: none; }
+  .live-dot { animation: none; }
+  .btn:active:not(:disabled) { transform: none; }
+}
+
+/* Chat / insights answer rendering — the wrapper class of MarkdownView. */
 .chat-markdown {
   font-size: 0.875rem;
   line-height: 1.65;
   color: inherit;
 }
-.chat-markdown > * + * { margin-top: 0.55rem; }
+.chat-markdown > * + * { margin-top: 0.5rem; }
+/* A heading that opens the answer has nothing above it to separate from. */
+.chat-markdown > :first-child { margin-top: 0; }
 .chat-markdown p        { margin: 0; }
 .chat-markdown h1, .chat-markdown h2, .chat-markdown h3,
 .chat-markdown h4, .chat-markdown h5, .chat-markdown h6 {
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.3;
-  margin-top: 0.9rem;
-  margin-bottom: 0.3rem;
-  color: rgb(241 245 249);  /* ink-100 */
+  margin-top: 1rem;
+  margin-bottom: 0.25rem;
+  color: var(--color-ink-100);
 }
-.chat-markdown h1 { font-size: 1.15rem; }
-.chat-markdown h2 { font-size: 1.05rem; }
-.chat-markdown h3 { font-size: 0.95rem; }
-.chat-markdown strong { font-weight: 700; color: rgb(248 250 252); }
-.chat-markdown em     { font-style: italic; color: rgb(203 213 225); }
+.chat-markdown h1 { font-size: 1.125rem; }
+.chat-markdown h2 { font-size: 1rem; }
+.chat-markdown h3 { font-size: 0.9375rem; }
+.chat-markdown strong { font-weight: 600; color: var(--color-ink-50); }
+.chat-markdown em     { font-style: normal; color: var(--color-ink-50); }
 .chat-markdown ul, .chat-markdown ol {
   padding-left: 1.25rem;
-  margin: 0.4rem 0;
+  margin: 0.5rem 0;
 }
 .chat-markdown ul { list-style: disc; }
 .chat-markdown ol { list-style: decimal; }
-.chat-markdown li { margin: 0.15rem 0; }
+.chat-markdown li { margin: 0.125rem 0; }
 .chat-markdown li > p { margin: 0; }
+.chat-markdown li::marker { color: var(--color-ink-500); }
 .chat-markdown code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-code), ui-monospace, monospace;
   font-size: 0.825em;
-  padding: 0.1rem 0.35rem;
-  border-radius: 0.25rem;
-  background-color: rgba(148, 163, 184, 0.18);
-  color: rgb(165 243 252);  /* cyan-200 */
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-ink-800);
+  color: var(--color-ink-100);
 }
 .chat-markdown pre {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.8rem;
+  font-family: var(--font-code), ui-monospace, monospace;
+  font-size: 0.8125rem;
   line-height: 1.5;
-  padding: 0.75rem 0.9rem;
-  border-radius: 0.5rem;
-  background-color: rgb(15 23 42);   /* ink-900 */
-  border: 1px solid rgb(30 41 59);   /* ink-800 */
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md);
+  background-color: var(--color-ink-975);
+  border: 1px solid var(--color-ink-700);
   overflow-x: auto;
   white-space: pre;
 }
@@ -80,32 +397,32 @@ body {
 .chat-markdown blockquote {
   margin: 0.5rem 0;
   padding-left: 0.75rem;
-  border-left: 3px solid rgb(59 130 246);  /* accent-500 */
-  color: rgb(203 213 225);
+  border-left: 2px solid var(--color-ink-600);
+  color: var(--color-ink-400);
 }
 .chat-markdown a {
-  color: rgb(96 165 250);  /* accent-400 */
+  color: var(--color-accent-300);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.chat-markdown a:hover { color: rgb(147 197 253); }
+.chat-markdown a:hover { color: var(--color-accent-200); }
 .chat-markdown table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   margin: 0.5rem 0;
 }
 .chat-markdown th, .chat-markdown td {
-  border: 1px solid rgb(51 65 85);  /* ink-700 */
-  padding: 0.35rem 0.55rem;
+  border-bottom: 1px solid var(--color-ink-700);
+  padding: 0.375rem 0.5rem;
   text-align: left;
 }
 .chat-markdown th {
-  background-color: rgb(30 41 59);  /* ink-800 */
-  font-weight: 600;
+  font-weight: 500;
+  color: var(--color-ink-400);
 }
 .chat-markdown hr {
   border: none;
-  border-top: 1px solid rgb(51 65 85);
+  border-top: 1px solid var(--color-ink-700);
   margin: 0.75rem 0;
 }

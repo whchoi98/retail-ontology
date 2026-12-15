@@ -45,9 +45,11 @@ class Settings(BaseSettings):
     bedrock_chat_model_id: str = Field(
         default="global.anthropic.claude-sonnet-5-5", alias="BEDROCK_CHAT_MODEL_ID",
     )
-    # Used only as the Bedrock KB RetrieveAndGenerate model (api/services/kb.py).
+    # Lite tier: the Bedrock KB RetrieveAndGenerate model (api/services/kb.py)
+    # only. Chat and insights stay on the model above. Like every Claude id in
+    # this repo it is a global cross-region inference profile of the 5.5 line.
     bedrock_chat_model_id_lite: str = Field(
-        default="global.anthropic.claude-haiku-4-5-20251001-v1:0", alias="BEDROCK_CHAT_MODEL_ID_LITE",
+        default="global.anthropic.claude-haiku-5-5", alias="BEDROCK_CHAT_MODEL_ID_LITE",
     )
     bedrock_embed_model_id: str = Field(
         # cohere.embed-multilingual-v3 was deprecated/unavailable in ap-northeast-2;
@@ -63,6 +65,25 @@ class Settings(BaseSettings):
     # App
     cors_allow_origins: str = Field(default="*", alias="CORS_ALLOW_ORIGINS")
     request_timeout_seconds: int = Field(default=60, alias="REQUEST_TIMEOUT_SECONDS")
+
+    # Deployment names. The ops console (services/infra_status.py) names the
+    # resources it reads as "<project>-<env>-…", the way the CDK stacks do.
+    # The task definition already sets all three (api/routers/auth.py requires
+    # the first two); they are optional here so a missing one is a
+    # `not_configured` group on the page, not a failed start.
+    ontology_project: str = Field(default="", alias="ONTOLOGY_PROJECT")
+    ontology_env: str = Field(default="", alias="ONTOLOGY_ENV")
+    cognito_user_pool_id: str = Field(default="", alias="COGNITO_USER_POOL_ID")
+    # Optional. When unset the API reads the SSM parameter EdgeStack writes
+    # (/<project>/<env>/edge/distribution-id).
+    cloudfront_distribution_id: str = Field(default="", alias="CLOUDFRONT_DISTRIBUTION_ID")
+
+    @property
+    def resource_prefix(self) -> str:
+        """`ontology-retail-dev`, or "" when the deployment is not named."""
+        if not (self.ontology_project and self.ontology_env):
+            return ""
+        return f"{self.ontology_project}-{self.ontology_env}"
 
 
 @lru_cache(maxsize=1)

@@ -43,7 +43,11 @@ def lookup(query: str, *, top_k: int = 5) -> List[KBHit]:
 
 
 def rag_answer(query: str, *, session_id: Optional[str] = None, top_k: int = 5) -> Dict[str, Any]:
-    """RetrieveAndGenerate — KB retrieval + Bedrock generation in one call."""
+    """RetrieveAndGenerate — KB retrieval + Bedrock generation in one call.
+
+    No router calls this today; it is the KB fallback path for long-tail
+    queries. The generation model is the lite tier (`BEDROCK_CHAT_MODEL_ID_LITE`).
+    """
     s = get_settings()
     args: Dict[str, Any] = {
         "input": {"text": query},
@@ -51,10 +55,11 @@ def rag_answer(query: str, *, session_id: Optional[str] = None, top_k: int = 5) 
             "type": "KNOWLEDGE_BASE",
             "knowledgeBaseConfiguration": {
                 "knowledgeBaseId": s.bedrock_kb_id,
-                "modelArn": (
-                    f"arn:aws:bedrock:{s.aws_region}::foundation-model/"
-                    f"{s.bedrock_chat_model_id_lite}"
-                ),
+                # `modelArn` takes a model id or an inference-profile id as is.
+                # The lite tier is a `global.` inference profile: wrapped in a
+                # `foundation-model/` ARN the call is rejected while resolving
+                # the profile (checked against Bedrock on 2026-12-13).
+                "modelArn": s.bedrock_chat_model_id_lite,
                 "retrievalConfiguration": {
                     "vectorSearchConfiguration": {"numberOfResults": top_k},
                 },

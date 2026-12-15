@@ -20,6 +20,9 @@ export type SearchResponse = {
   hits: SearchHit[];
   subgraph: Subgraph;
   query_echo: string;
+  /** 'rerank' when the Bedrock reranker ordered the hits, 'rrf' when they are
+   *  in fusion order (the deployed region has no reranker). */
+  ranked_by: 'rrf' | 'rerank';
 };
 
 export async function search(

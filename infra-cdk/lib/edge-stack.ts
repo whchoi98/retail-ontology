@@ -17,6 +17,7 @@ import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
+import * as iam from 'aws-cdk-lib/aws-iam';
 
 export interface EdgeStackProps extends StackProps {
   readonly projectName: string;
@@ -400,6 +401,46 @@ exports.handler = async (event) => {
       parameterName: `/${projectName}/${envName}/edge/public-domain`,
       stringValue: distribution.domainName,
       description: 'CloudFront distribution domain — consumed by ComputeStack API for OAuth redirect_uri',
+    });
+
+    // -------------------------------------------------------------------
+    // 7. Infra status page (GET /api/ops/resources)
+    //    The API reads this distribution and this user pool. The grants are
+    //    here, next to the resources: ComputeStack owns the role but cannot
+    //    name them (this stack depends on it). The role is imported by name;
+    //    only this policy is attached and nothing else of the role changes.
+    //    The API reads the parameter at request time, not at deploy time, so
+    //    ComputeStack needs no new parameter to exist before it deploys.
+    // -------------------------------------------------------------------
+    const distributionIdParam = new ssm.StringParameter(this, 'DistributionIdParam', {
+      parameterName: `/${projectName}/${envName}/edge/distribution-id`,
+      stringValue: distribution.distributionId,
+      description: 'CloudFront distribution id - read by the API infra status page',
+    });
+    const apiTaskRole = iam.Role.fromRoleName(this, 'ApiTaskRole', `${namePrefix}-ecs-task-role-api`);
+    new iam.Policy(this, 'ApiInfraStatusPolicy', {
+      roles: [apiTaskRole],
+      statements: [
+        // GetDistribution on this one, never ListDistributions: a list returns
+        // every distribution of the account with its origin headers, other
+        // projects' origin tokens included. (This distribution's own token is
+        // the secret the role already reads; the API returns none of it.)
+        new iam.PolicyStatement({
+          sid: 'InfraStatusDistribution',
+          actions: ['cloudfront:GetDistribution'],
+          resources: [distribution.distributionArn],
+        }),
+        new iam.PolicyStatement({
+          sid: 'InfraStatusUserPool',
+          actions: ['cognito-idp:DescribeUserPool'],
+          resources: [userPool.userPoolArn],
+        }),
+        new iam.PolicyStatement({
+          sid: 'InfraStatusDistributionIdParam',
+          actions: ['ssm:GetParameter'],
+          resources: [distributionIdParam.parameterArn],
+        }),
+      ],
     });
   }
 }

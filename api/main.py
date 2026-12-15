@@ -15,9 +15,9 @@ from fastapi.responses import JSONResponse
 from api.config import get_settings
 from api.middleware_auth import AuthMiddleware
 from api.routers import (
-    acquisition, auth, chat, churn, coverage, health, ingest, insights,
-    logistics, objects, ontology, ops, persona_match, price, safety,
-    search, substitute, tier_up, vip,
+    acquisition, auth, chat, churn, coverage, cq, health, ingest, insights,
+    logistics, metrics, objects, ontology, ops, persona_match, price, rules,
+    safety, search, substitute, tier_up, vip,
 )
 
 logger = logging.getLogger("ontology.api")
@@ -53,7 +53,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_origins or ["*"],
     allow_credentials=not _has_wildcard,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    # PUT and DELETE: the metric store and the competency questions (ADR-0019).
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Origin-Auth-Token"],
     max_age=600,
 )
@@ -74,6 +75,9 @@ app.include_router(coverage.router, prefix="/api")
 app.include_router(vip.router, prefix="/api")
 app.include_router(objects.router, prefix="/api")
 app.include_router(ontology.router, prefix="/api")
+app.include_router(cq.router, prefix="/api")
+app.include_router(metrics.router, prefix="/api")
+app.include_router(rules.router, prefix="/api")
 app.include_router(logistics.router, prefix="/api")
 app.include_router(ops.router, prefix="/api")
 app.include_router(persona_match.router, prefix="/api")

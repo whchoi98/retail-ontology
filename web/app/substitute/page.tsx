@@ -1,189 +1,305 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowLeftRight, Sparkles, Tag, Layers, Search as SearchIcon } from 'lucide-react';
+import { Search } from 'lucide-react';
 
 import * as api from '@/lib/api-client';
+import { PageHeader } from '@/components/PageHeader';
+import { fmtInt, fmtPercentValue, fmtWon } from '@/lib/format';
+import { useLatestRequest } from '@/lib/use-latest-request';
 
+// Cytoscape imports browser-only globals; load client-side only.
 const CytoscapeView = dynamic(
   () => import('@/components/graph/CytoscapeView').then((m) => m.CytoscapeView),
   { ssr: false },
 );
 
+// The picker and the graph stay in view while the result column scrolls:
+// 56px header + 24px padding above and below.
+const PICKER_HEIGHT = 'xl:h-[calc(100vh-6.5rem)]';
+const GRAPH_HEIGHT = 'min(600px, calc(100vh - 12rem))';
+
+const DOMAIN_LABEL: Record<string, string> = { beauty: '화장품', grocery: '식품' };
+
+/** Shared ingredient ids shown per candidate before "외 N개". */
+const SHARED_PREVIEW = 5;
+
+/** A price change against the original, with its sign: +12.3% / -5.0%. */
+function fmtDelta(pct: number): string {
+  return `${pct > 0 ? '+' : ''}${fmtPercentValue(pct)}`;
+}
+
 export default function SubstitutePage() {
   const [samples, setSamples] = useState<api.SubstituteSampleProduct[] | null>(null);
+  const [samplesError, setSamplesError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
+  const [sameBrandOk, setSameBrandOk] = useState(false);
   const [result, setResult] = useState<api.SubstituteResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sameBrandOk, setSameBrandOk] = useState(false);
+  const beginSamples = useLatestRequest();
+  const beginLookup = useLatestRequest();
 
-  useEffect(() => {
-    api.substituteSamples(15).then((r) => setSamples(r.items)).catch((e) => setError(String(e)));
-  }, []);
+  const loadSamples = useCallback(async () => {
+    const isLatest = beginSamples();
+    setSamplesError(null);
+    try {
+      const r = await api.substituteSamples(15);
+      if (isLatest()) setSamples(r.items);
+    } catch (e) {
+      if (isLatest()) setSamplesError(e instanceof Error ? e.message : String(e));
+    }
+  }, [beginSamples]);
 
-  useEffect(() => {
-    if (!selected) return;
-    let cancelled = false;
-    setLoading(true); setError(null); setResult(null);
-    api.substitute(selected, sameBrandOk, 8)
-      .then((r) => { if (!cancelled) setResult(r); })
-      .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [selected, sameBrandOk]);
+  useEffect(() => { loadSamples(); }, [loadSamples]);
 
-  const filteredSamples = (samples ?? []).filter((p) => {
-    if (!filter.trim()) return true;
+  async function lookup(skuId: string, brandOk = sameBrandOk) {
+    // Picking another product or flipping the brand option while one lookup
+    // runs: only the newest answer lands.
+    const isLatest = beginLookup();
+    setSelected(skuId);
+    setLoading(true);
+    setError(null);
+    setResult(null);
+    try {
+      const r = await api.substitute(skuId, brandOk, 8);
+      if (isLatest()) setResult(r);
+    } catch (e) {
+      if (isLatest()) setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (isLatest()) setLoading(false);
+    }
+  }
+
+  function toggleSameBrand(next: boolean) {
+    setSameBrandOk(next);
+    if (selected) lookup(selected, next);
+  }
+
+  const filtered = useMemo(() => {
     const f = filter.trim().toLowerCase();
-    return p.name.toLowerCase().includes(f) || p.sku_id.toLowerCase().includes(f);
-  });
+    if (!f) return samples ?? [];
+    return (samples ?? []).filter((p) =>
+      String(p.name ?? '').toLowerCase().includes(f) || String(p.sku_id ?? '').toLowerCase().includes(f),
+    );
+  }, [samples, filter]);
+
+  // The original product is the anchor of the graph; its node id is the graph's own.
+  const anchorIds = useMemo(() => {
+    const sku = result?.original.sku_id;
+    const node = result?.subgraph.nodes.find((n) => n.data.label === 'Product' && n.data.sku_id === sku);
+    return node ? [node.data.id] : [];
+  }, [result]);
+
+  const categoryName = result
+    ? String(result.category.retail_category_ko ?? result.category.gs1_brick_name_en ?? '')
+    : '';
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="h-14 border-b border-ink-700 bg-ink-900 flex items-center px-6">
-        <div className="text-xs text-ink-400">시나리오 F · 대체재 추천</div>
-        <span className="ml-3 text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
-          IN_CATEGORY ∩ HAS_INGREDIENT ∩ TARGETS_CONCERN ± price
-        </span>
-      </header>
+    <>
+      <PageHeader
+        code="F"
+        title="대체재 추천"
+        meta="같은 GS1 카테고리 안에서 공통 성분, 공통 관심사, 가격 근접도로 점수화"
+      />
 
-      <div className="flex-1 grid xl:grid-cols-[340px_1fr_360px] min-h-0">
-        {/* Picker */}
-        <aside className="border-r border-ink-700 bg-ink-900 flex flex-col min-h-0">
-          <div className="p-4 border-b border-ink-700">
-            <h2 className="text-sm font-semibold text-ink-100 flex items-center gap-2">
-              <ArrowLeftRight className="w-4 h-4 text-cyan-400" /> 원본 제품
-            </h2>
-            <p className="text-[10px] text-ink-400 mt-1 leading-relaxed">
-              풍부한 성분/관심사 fanout 기준 상위 15개. 클릭하면 같은 카테고리 대안을 점수 순으로 추천.
+      <div className="mx-auto w-full max-w-[1500px] px-6 py-6 grid gap-6 xl:grid-cols-[320px_minmax(0,1fr)_minmax(0,420px)]">
+        <aside className={`card flex max-h-96 flex-col overflow-hidden xl:sticky xl:top-20 xl:max-h-none xl:self-start ${PICKER_HEIGHT}`}>
+          <div className="border-b border-ink-700 p-4">
+            <div className="flex items-baseline gap-2">
+              <h2 className="label">원본 제품</h2>
+              {samples && <span className="font-mono text-2xs text-ink-500">{fmtInt(samples.length)}개</span>}
+            </div>
+            <p className="mt-1 text-2xs leading-4 text-ink-500">성분과 관심사 연결이 많은 제품부터</p>
+            <div className="relative mt-3">
+              <Search
+                className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500"
+                strokeWidth={1.5}
+                aria-hidden
+              />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="제품명, SKU로 찾기"
+                aria-label="원본 제품 찾기"
+                className="field field-sm w-full pl-8"
+              />
+            </div>
+            <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-ink-300">
+              <input
+                type="checkbox"
+                checked={sameBrandOk}
+                onChange={(e) => toggleSameBrand(e.target.checked)}
+                className="h-4 w-4 accent-accent-400"
+              />
+              같은 브랜드 제품도 후보에 포함
+            </label>
+          </div>
+
+          {samplesError ? (
+            <div className="p-4">
+              <div className="notice notice-bad flex flex-col gap-2" role="alert">
+                <span className="break-words">제품 목록을 불러오지 못했습니다. {samplesError}</span>
+                <button type="button" onClick={loadSamples} className="btn btn-sm btn-secondary self-start">
+                  다시 시도
+                </button>
+              </div>
+            </div>
+          ) : !samples ? (
+            <p className="flex items-center gap-2 p-4 text-xs text-ink-500">
+              <span className="live-dot" aria-hidden /> 불러오는 중
             </p>
-          </div>
-          <div className="px-3 py-2 border-b border-ink-700 relative">
-            <SearchIcon className="absolute left-5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-ink-500" />
-            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="상품 필터"
-              className="w-full rounded bg-ink-800 border border-ink-700 text-xs pl-8 pr-3 py-1.5 text-ink-100 outline-none focus:border-cyan-500 placeholder:text-ink-500" />
-          </div>
-          <div className="px-4 py-2 border-b border-ink-700 flex items-center gap-2 text-xs">
-            <input type="checkbox" id="same-brand" checked={sameBrandOk}
-              onChange={(e) => setSameBrandOk(e.target.checked)} className="accent-cyan-500" />
-            <label htmlFor="same-brand" className="text-ink-300">같은 브랜드 허용</label>
-          </div>
-          <ul className="flex-1 overflow-y-auto">
-            {!samples && <li className="text-xs text-ink-500 italic p-4">로딩 중…</li>}
-            {filteredSamples.map((p) => {
-              const active = p.sku_id === selected;
-              return (
+          ) : filtered.length === 0 ? (
+            <p className="p-4 text-xs text-ink-500">찾는 제품이 없습니다</p>
+          ) : (
+            <ul className="min-h-0 flex-1 overflow-y-auto py-1">
+              {filtered.map((p) => (
                 <li key={p.sku_id}>
-                  <button onClick={() => setSelected(p.sku_id)}
-                    className={[
-                      'w-full text-left px-4 py-2.5 border-b border-ink-700/40 transition',
-                      active ? 'bg-cyan-500/10 border-l-2 border-l-cyan-500' : 'hover:bg-ink-800',
-                    ].join(' ')}>
-                    <div className={`text-sm font-medium truncate ${active ? 'text-cyan-200' : 'text-ink-100'}`}>{p.name}</div>
-                    <div className="flex items-center gap-2 mt-0.5 text-[10px] text-ink-400 font-mono">
-                      <span>{p.sku_id}</span>
-                      <span>·</span>
-                      <span>{p.domain ?? ''}</span>
-                      {p.price_krw && <><span>·</span><span>₩{p.price_krw.toLocaleString()}</span></>}
-                    </div>
+                  <button
+                    type="button"
+                    onClick={() => lookup(p.sku_id)}
+                    aria-pressed={p.sku_id === selected}
+                    className="block w-full px-4 py-2 text-left transition-colors hover:bg-ink-800 aria-pressed:bg-ink-800"
+                  >
+                    <span className="block truncate text-sm text-ink-100">{p.name}</span>
+                    <span className="mt-1 flex items-center gap-2 text-2xs text-ink-500">
+                      <span className="sku-tag">{p.sku_id}</span>
+                      {p.domain && <span>{DOMAIN_LABEL[p.domain] ?? p.domain}</span>}
+                      {p.price_krw ? (
+                        <span className="ml-auto font-mono tabular-nums">{fmtWon(p.price_krw)}</span>
+                      ) : null}
+                    </span>
                   </button>
                 </li>
-              );
-            })}
-          </ul>
+              ))}
+            </ul>
+          )}
         </aside>
 
-        {/* Center: original + candidates */}
-        <section className="flex flex-col min-h-0 overflow-y-auto">
-          <div className="px-6 py-5">
-            <h1 className="text-2xl font-bold text-ink-50 mb-1 flex items-center gap-2">
-              <ArrowLeftRight className="w-6 h-6 text-cyan-400" /> 대체재 추천
-            </h1>
-            <p className="text-sm text-ink-400">
-              같은 카테고리 + 성분/관심사 겹침 + 가격대 근접도 = 점수. 점수 옆 태그가 “왜 대체재인가”를 직접 보여줍니다.
-            </p>
-          </div>
+        <section className="flex min-w-0 flex-col gap-5">
+          {error && (
+            <div className="notice notice-bad flex items-center gap-3" role="alert">
+              <span className="min-w-0 flex-1 break-words">대체재를 찾지 못했습니다. {error}</span>
+              {selected && (
+                <button type="button" onClick={() => lookup(selected)} className="btn btn-sm btn-secondary shrink-0">
+                  다시 시도
+                </button>
+              )}
+            </div>
+          )}
 
-          {error && <div className="mx-6 mb-4 p-3 rounded-md bg-red-500/10 text-red-300 border border-red-500/30 text-sm">{error}</div>}
-          {loading && <div className="mx-6 text-sm text-ink-400">분석 중…</div>}
+          {loading && (
+            <p className="flex items-center gap-2 text-xs text-ink-400">
+              <span className="live-dot" aria-hidden /> 후보를 찾는 중
+            </p>
+          )}
+
+          {!result && !loading && !error && (
+            <p className="notice">왼쪽에서 원본 제품을 고르면 같은 카테고리의 대체재 후보가 점수순으로 표시됩니다</p>
+          )}
 
           {result && (
-            <div className="px-6 pb-6 space-y-5">
-              <article className="p-5 rounded-lg border border-cyan-500/30 bg-gradient-to-br from-cyan-500/10 to-cyan-500/0">
-                <div className="text-[10px] uppercase tracking-wider text-cyan-300 font-semibold mb-1">Original</div>
-                <h2 className="text-lg font-bold text-ink-50">{String(result.original.name_ko ?? '')}</h2>
-                <div className="flex gap-2 text-[10px] font-mono text-ink-300 mt-1">
-                  <span><Tag className="inline w-3 h-3 mr-1" />{String(result.original.brand_id ?? '')}</span>
-                  <span><Layers className="inline w-3 h-3 mr-1" />{String(result.category.retail_category_ko ?? result.category.gs1_brick_name_en ?? '')}</span>
-                  {Boolean(result.original.price_krw) && <span>₩{Number(result.original.price_krw).toLocaleString()}</span>}
+            <>
+              <article className="card p-5">
+                <div className="label">원본 제품</div>
+                <h2 className="mt-1 text-base font-medium text-ink-100">{String(result.original.name_ko ?? '')}</h2>
+                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-ink-400">
+                  {result.original.sku_id && <span className="sku-tag">{String(result.original.sku_id)}</span>}
+                  {result.original.brand_id && <span className="sku-tag">{String(result.original.brand_id)}</span>}
+                  {categoryName && <span>{categoryName}</span>}
+                  {result.category.gs1_brick_code && (
+                    <span className="sku-tag" title="GS1 GPC 브릭 코드">{String(result.category.gs1_brick_code)}</span>
+                  )}
+                  {result.original.price_krw ? (
+                    <span className="ml-auto font-mono text-ink-200 tabular-nums">
+                      {fmtWon(Number(result.original.price_krw))}
+                    </span>
+                  ) : null}
                 </div>
               </article>
 
-              <article>
-                <h3 className="text-sm font-semibold text-ink-100 mb-2 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-cyan-400" /> 대체재 후보 ({result.candidates.length})
-                </h3>
-                <ul className="space-y-2">
-                  {result.candidates.map((c) => (
-                    <li key={c.sku_id} className="p-3 rounded-md border border-ink-700 bg-ink-800">
-                      <div className="flex items-start justify-between gap-3 mb-1">
-                        <div className="text-sm text-ink-100 line-clamp-2 flex-1">{c.name}</div>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 shrink-0">
-                          score {c.score}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5 mt-1.5">
-                        <Tag className="w-3 h-3 text-ink-400" />
-                        <span className="text-[10px] font-mono text-ink-400">{c.brand_id ?? ''}</span>
-                        <span className="text-[10px] font-mono text-ink-400">·</span>
-                        {c.price_krw && (
-                          <span className="text-[10px] font-mono text-ink-400">
-                            ₩{c.price_krw.toLocaleString()}
-                            {c.price_delta_pct !== null && c.price_delta_pct !== undefined && (
-                              <span className={c.price_delta_pct! > 0 ? 'text-amber-300 ml-1' : 'text-emerald-300 ml-1'}>
-                                {c.price_delta_pct! > 0 ? '+' : ''}{c.price_delta_pct}%
+              <section>
+                <div className="mb-1 flex items-baseline gap-2">
+                  <h3 className="label">대체재 후보</h3>
+                  <span className="font-mono text-2xs text-ink-500">
+                    {fmtInt(result.candidates.length)}건, 점수 높은 순
+                  </span>
+                </div>
+                <p className="mb-3 text-2xs leading-4 text-ink-500">
+                  공통 성분 1개에 3점, 공통 관심사 1개에 5점, 가격 차이가 10% 이내면 4점, 25% 이내면 2점
+                </p>
+                {result.candidates.length === 0 ? (
+                  <p className="notice">같은 카테고리에 성분이나 관심사가 겹치는 제품이 없습니다</p>
+                ) : (
+                  <ol className="flex flex-col gap-2">
+                    {result.candidates.map((c) => (
+                      <li key={c.sku_id} className="card p-4">
+                        <div className="mb-2 flex items-center gap-2">
+                          <span className="sku-tag">{c.sku_id}</span>
+                          {c.brand_id && <span className="sku-tag">{c.brand_id}</span>}
+                          <span className="ml-auto font-mono text-2xs text-ink-400 tabular-nums">
+                            점수 {fmtInt(c.score)}
+                          </span>
+                        </div>
+                        <p className="text-sm leading-5 text-ink-100 line-clamp-2">{c.name}</p>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          {c.price_krw != null && (
+                            <span className="font-mono text-xs text-ink-200 tabular-nums">
+                              {fmtWon(c.price_krw)}
+                              {c.price_delta_pct != null && (
+                                <span className="ml-2 text-ink-500">원본 대비 {fmtDelta(c.price_delta_pct)}</span>
+                              )}
+                            </span>
+                          )}
+                          {c.shared_ingredients.length > 0 && (
+                            <span className="tag">공통 성분 {fmtInt(c.shared_ingredients.length)}개</span>
+                          )}
+                          {c.shared_concerns.length > 0 && (
+                            <span className="tag">공통 관심사 {fmtInt(c.shared_concerns.length)}개</span>
+                          )}
+                        </div>
+                        {c.shared_ingredients.length > 0 && (
+                          <div className="mt-2 flex flex-wrap items-center gap-1">
+                            {c.shared_ingredients.slice(0, SHARED_PREVIEW).map((id) => (
+                              <span key={id} className="sku-tag">{id}</span>
+                            ))}
+                            {c.shared_ingredients.length > SHARED_PREVIEW && (
+                              <span className="text-2xs text-ink-500">
+                                외 {fmtInt(c.shared_ingredients.length - SHARED_PREVIEW)}개
                               </span>
                             )}
-                          </span>
+                          </div>
                         )}
-                        {c.shared_ingredients.length > 0 && (
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
-                            성분 +{c.shared_ingredients.length}
-                          </span>
-                        )}
-                        {c.shared_concerns.length > 0 && (
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-300 border border-violet-500/30">
-                            관심사 +{c.shared_concerns.length}
-                          </span>
-                        )}
-                      </div>
-                      {c.shared_ingredients.length > 0 && (
-                        <div className="text-[10px] text-ink-400 mt-1.5 truncate">
-                          공통: <span className="font-mono">{c.shared_ingredients.slice(0, 5).join(', ')}</span>
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </article>
-            </div>
-          )}
-          {!result && !loading && !error && (
-            <div className="flex-1 flex items-center justify-center text-sm text-ink-500 italic px-6 text-center">
-              좌측에서 원본 제품을 선택하세요.
-            </div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+            </>
           )}
         </section>
 
-        <aside className="border-l border-ink-700 bg-ink-900 p-3 min-h-[400px] xl:min-h-0">
-          {result ? <CytoscapeView subgraph={result.subgraph} /> : (
-            <div className="h-full flex items-center justify-center text-xs text-ink-500 italic">그래프</div>
+        <aside className="min-w-0 xl:sticky xl:top-20 xl:self-start">
+          {/* No heading before a result: the two empty-state notes then start on one line. */}
+          {result && (
+            <div className="mb-3 flex items-baseline gap-2">
+              <h2 className="label">연결 그래프</h2>
+              <span className="font-mono text-2xs text-ink-500">
+                노드 {fmtInt(result.subgraph.nodes.length)}개, 관계 {fmtInt(result.subgraph.edges.length)}개
+              </span>
+            </div>
+          )}
+          {result && result.subgraph.nodes.length > 0 ? (
+            <CytoscapeView graph={result.subgraph} anchorIds={anchorIds} height={GRAPH_HEIGHT} />
+          ) : (
+            <p className="notice">
+              {result ? '이 결과에는 그래프가 없습니다' : '원본 제품과 카테고리, 후보 제품이 여기에 그려집니다'}
+            </p>
           )}
         </aside>
       </div>
-    </div>
+    </>
   );
 }

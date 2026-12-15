@@ -1,9 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { Search } from 'lucide-react';
 
 import * as api from '@/lib/api-client';
+import { PageHeader } from '@/components/PageHeader';
+import { SEARCH_QUERY_MAX } from '@/lib/input-limits';
 
 // Cytoscape imports browser-only globals; load client-side only.
 const CytoscapeView = dynamic(
@@ -11,7 +14,7 @@ const CytoscapeView = dynamic(
   { ssr: false },
 );
 
-const WOW_QUERIES = [
+const SAMPLES = [
   '여름철 민감성 피부에 좋은 선크림 추천해줘',
   '글루텐프리 4세 아이 간식, 100칼로리 이하',
   '임산부도 사용 가능한 비건 화장품',
@@ -19,15 +22,52 @@ const WOW_QUERIES = [
   '캠핑갈 때 필요한 간편식',
 ];
 
-// Human-readable label + tone for each phase emitted by /api/search/stream.
-// Keeps page logic generic while the API can add/rename phases without UI changes.
-const PHASE_META: Record<string, { label: string; tone: string }> = {
-  bm25:    { label: 'BM25 (Nori 한글)',         tone: 'border-blue-500/40    bg-blue-500/10    text-blue-200' },
-  knn:     { label: 'Cohere embed-v4 KNN',       tone: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' },
-  rrf:     { label: 'RRF fusion',                tone: 'border-amber-500/40   bg-amber-500/10   text-amber-200' },
-  rerank:  { label: 'Bedrock rerank-v3',         tone: 'border-violet-500/40  bg-violet-500/10  text-violet-200' },
-  error:   { label: '오류',                      tone: 'border-rose-500/40    bg-rose-500/10    text-rose-200' },
+// Names for the phases /api/search/stream emits. `rerank` arrives only when
+// the reranker actually ordered the hits; an unknown phase shows its own name.
+const PHASE_LABEL: Record<string, string> = {
+  bm25: 'Nori BM25',
+  knn: 'Cohere embed-v4 KNN',
+  rrf: 'RRF 융합',
+  rerank: '재순위화',
 };
+
+const RANKED_BY: Record<api.SearchResponse['ranked_by'], string> = {
+  rrf: 'RRF 융합 순위',
+  rerank: '재순위화 순위',
+};
+
+// What the result graph draws next to the top hits: the classes that say why
+// a product matched or where it is sold. A product also links to its reviews,
+// stock rows, shipments and transactions, which would bury that answer.
+const GRAPH_CLASSES = new Set(['Brand', 'Category', 'Ingredient', 'Nutrient', 'Concern', 'Trend', 'Channel']);
+
+/** The top hits and their direct neighbours of `GRAPH_CLASSES`. Canvas node
+ *  ids are Neptune ids, not SKU ids, so the hits are found by `sku_id`. If
+ *  none is found the subgraph is drawn as it came. */
+function resultGraph(subgraph: api.Subgraph | undefined, topSkus: string[]): { graph: api.Subgraph; anchorIds: string[] } {
+  const nodes = subgraph?.nodes ?? [];
+  const edges = subgraph?.edges ?? [];
+  const wanted = new Set(topSkus);
+  const anchorIds = nodes
+    .filter((n) => n.data.label === 'Product' && wanted.has(String(n.data.sku_id ?? '')))
+    .map((n) => n.data.id);
+  if (anchorIds.length === 0) return { graph: { nodes, edges }, anchorIds };
+
+  const anchors = new Set(anchorIds);
+  const labelOf = new Map(nodes.map((n) => [n.data.id, String(n.data.label ?? '')]));
+  const keep = new Set(anchorIds);
+  const kept = edges.filter((e) => {
+    const { source, target } = e.data;
+    const other = anchors.has(source) ? target : anchors.has(target) ? source : null;
+    if (other === null || anchors.has(other) || !GRAPH_CLASSES.has(labelOf.get(other) ?? '')) return false;
+    keep.add(other);
+    return true;
+  });
+  return { graph: { nodes: nodes.filter((n) => keep.has(n.data.id)), edges: kept }, anchorIds };
+}
+
+// The graph stays in view while the result list scrolls.
+const GRAPH_HEIGHT = 'min(600px, calc(100vh - 12rem))';
 
 export default function SearchPage() {
   const [q, setQ] = useState('');
@@ -35,141 +75,181 @@ export default function SearchPage() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<api.SearchResponse | null>(null);
   const [phases, setPhases] = useState<api.SearchPhase[]>([]);
+  // The query the current result or error belongs to — the retry target.
+  const [lastQuery, setLastQuery] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
 
-  async function runSearch(query: string) {
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  async function runSearch(raw: string) {
+    const query = raw.trim();
+    if (!query) return;
+    // A newer search replaces the one in flight: its stream is cancelled and
+    // its late events can no longer overwrite this one's.
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setQ(query);
+    setLastQuery(query);
     setLoading(true);
     setError(null);
     setResult(null);
     setPhases([]);
-    setQ(query);
     try {
       await api.searchStream(
         { q: query, topK: 10 },
         (event) => {
+          if (controller.signal.aborted) return;
           if (event.type === 'phase') {
-            setPhases((p) => [...p, event.data]);
+            // The API reports a search failure as a phase, followed by an empty result.
+            if (event.data.name === 'error') setError(event.data.detail ?? '검색에 실패했습니다');
+            else setPhases((p) => [...p, event.data]);
           } else if (event.type === 'result') {
             setResult(event.data);
           }
         },
+        controller.signal,
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'unknown error');
+      if (controller.signal.aborted) return;
+      setError(e instanceof Error ? e.message : '검색에 실패했습니다');
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) setLoading(false);
     }
   }
 
+  const hits = result?.hits ?? [];
+  const { graph, anchorIds } = useMemo(
+    () => resultGraph(result?.subgraph, (result?.hits ?? []).slice(0, 5).map((h) => h.sku_id)),
+    [result],
+  );
+
   return (
-    <div className="mx-auto max-w-7xl px-6 py-8">
-      <h1 className="text-2xl font-bold mb-1">시나리오 A · 의미 검색</h1>
-      <p className="text-sm text-slate-500 mb-6">
-        한국어 자연어 쿼리 → OpenSearch BM25(Nori) + Cohere KNN 하이브리드 → Bedrock Reranker.
-      </p>
+    <>
+      <PageHeader
+        code="A"
+        title="의미 검색"
+        meta="한국어 문장 검색, Nori BM25 + Cohere embed-v4 KNN, RRF 융합, Neptune 그래프"
+      />
 
-      <form
-        onSubmit={(e) => { e.preventDefault(); if (q.trim()) runSearch(q.trim()); }}
-        className="flex gap-2 mb-4"
-      >
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="자연어 쿼리를 입력하세요"
-          className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 outline-none focus:ring-2 focus:ring-brand-500"
-        />
-        <button
-          type="submit"
-          disabled={loading || !q.trim()}
-          className="px-5 py-2 rounded-lg bg-brand-600 text-white disabled:bg-slate-300 hover:bg-brand-500 transition"
+      <div className="mx-auto w-full max-w-[1500px] px-6 py-6 flex flex-col gap-5">
+        <form
+          onSubmit={(e) => { e.preventDefault(); runSearch(q); }}
+          className="flex gap-2"
         >
-          {loading ? '검색 중…' : '검색'}
-        </button>
-      </form>
-
-      <div className="flex flex-wrap gap-2 mb-6">
-        {WOW_QUERIES.map((qq) => (
-          <button
-            key={qq}
-            onClick={() => { setQ(qq); runSearch(qq); }}
-            className="text-xs px-3 py-1 rounded-full border border-slate-300 dark:border-slate-700 hover:border-brand-500 hover:text-brand-600 transition"
-          >
-            {qq}
-          </button>
-        ))}
-      </div>
-
-      {/* Streaming phase progress — visible while the API streams phase
-          events. Disappears once the result event arrives. */}
-      {(loading || phases.length > 0) && !result && (
-        <div className="mb-6 rounded-lg border border-slate-200 dark:border-ink-700 bg-white dark:bg-ink-900 p-3">
-          <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-ink-400 font-semibold mb-2 flex items-center gap-2">
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-brand-500 animate-pulse-soft" />
-            검색 파이프라인 진행 중 — {phases.length}단계 완료
+          <div className="relative flex-1">
+            <Search
+              size={16}
+              strokeWidth={1.5}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-500"
+              aria-hidden
+            />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              maxLength={SEARCH_QUERY_MAX}
+              placeholder="찾는 상품을 문장으로 입력"
+              aria-label="검색어"
+              className="field pl-9"
+            />
           </div>
-          <ol className="flex flex-wrap items-center gap-2">
-            {phases.map((p, i) => {
-              const meta = PHASE_META[p.name] ?? { label: p.name, tone: 'border-slate-500/40 bg-slate-500/10 text-slate-200' };
-              return (
-                <li
-                  key={i}
-                  className={`flex items-center gap-1.5 text-[11px] font-mono px-2 py-1 rounded border ${meta.tone}`}
-                >
-                  <span className="text-[9px] opacity-60">{i + 1}.</span>
-                  <span className="font-semibold">{meta.label}</span>
-                  {p.detail && <span className="opacity-70">— {p.detail}</span>}
-                  {typeof p.ms === 'number' && <span className="opacity-50">·{p.ms}ms</span>}
-                </li>
-              );
-            })}
+          <button type="submit" disabled={!q.trim()} className="btn btn-primary">
+            검색
+          </button>
+        </form>
+
+        <div className="flex flex-wrap gap-2">
+          {SAMPLES.map((s) => (
+            <button key={s} type="button" onClick={() => runSearch(s)} className="chip chip-inline">
+              {s}
+            </button>
+          ))}
+        </div>
+
+        {(loading || phases.length > 0) && (
+          <ol className="flex flex-wrap items-center gap-2" aria-label="검색 단계">
+            {phases.map((p, i) => (
+              <li key={i} className="tag">
+                {PHASE_LABEL[p.name] ?? p.name}
+                {typeof p.ms === 'number' && <span className="text-ink-500">{p.ms}ms</span>}
+              </li>
+            ))}
             {loading && (
-              <li className="text-[11px] font-mono px-2 py-1 rounded border border-slate-300/30 bg-slate-300/5 text-slate-400 animate-pulse-soft">
-                다음 단계…
+              <li className="flex items-center gap-2 text-xs text-ink-400">
+                <span className="live-dot" aria-hidden />
+                검색 중
               </li>
             )}
           </ol>
-        </div>
-      )}
+        )}
 
-      {error && (
-        <div className="mb-4 p-3 rounded-lg bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 text-sm">
-          오류: {error}
-        </div>
-      )}
+        {error && (
+          <div className="notice notice-bad flex items-center gap-3" role="alert">
+            <span className="min-w-0 flex-1 break-words">검색하지 못했습니다. {error}</span>
+            <button type="button" onClick={() => runSearch(lastQuery)} className="btn btn-sm btn-secondary shrink-0">
+              다시 시도
+            </button>
+          </div>
+        )}
 
-      {result && (
-        <div className="grid lg:grid-cols-2 gap-6">
-          <section>
-            <h2 className="text-sm font-semibold mb-2 text-slate-700 dark:text-slate-300">
-              결과 ({result.hits.length})
-            </h2>
-            <ul className="space-y-3">
-              {result.hits.map((h, i) => (
-                <li
-                  key={`${h.sku_id}-${i}`}
-                  className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                >
-                  <div className="flex justify-between items-start mb-1">
-                    <span className="font-mono text-xs text-slate-500">{h.sku_id}</span>
-                    <span className="text-xs text-brand-600">score {h.score.toFixed(3)}</span>
-                  </div>
-                  <p className="text-sm leading-relaxed line-clamp-3">{h.text}</p>
-                </li>
-              ))}
-            </ul>
-          </section>
+        {!result && !loading && !error && (
+          <p className="notice">
+            문장으로 검색하면 맞는 상품 목록과, 상위 5개 상품이 어떤 브랜드, 성분, 관심사와 연결되는지 보여 주는 그래프를 표시합니다.
+          </p>
+        )}
 
-          <section>
-            <h2 className="text-sm font-semibold mb-2 text-slate-700 dark:text-slate-300">
-              온톨로지 그래프 ({result.subgraph.nodes.length} nodes / {result.subgraph.edges.length} edges)
-            </h2>
-            <CytoscapeView
-              subgraph={result.subgraph}
-              wowNodeIds={result.hits.slice(0, 3).map((h) => h.sku_id)}
-              height={520}
-            />
-          </section>
-        </div>
-      )}
-    </div>
+        {result && !error && hits.length === 0 && (
+          <p className="notice">
+            「{result.query_echo}」에 맞는 상품을 찾지 못했습니다. 다른 표현으로 검색해 보세요.
+          </p>
+        )}
+
+        {result && hits.length > 0 && (
+          <div className="grid gap-6 xl:grid-cols-2">
+            <section className="min-w-0">
+              <div className="mb-3 flex items-baseline gap-2">
+                <h2 className="label">결과</h2>
+                <span className="font-mono text-2xs text-ink-500">
+                  {hits.length}건, {RANKED_BY[result.ranked_by] ?? RANKED_BY.rrf}
+                </span>
+              </div>
+              <ol className="flex flex-col gap-2">
+                {hits.map((h, i) => (
+                  <li key={`${h.sku_id}-${i}`} className="card p-4">
+                    <div className="mb-2 flex items-center gap-3">
+                      <span className="w-4 font-mono text-2xs text-ink-500 tabular-nums">{i + 1}</span>
+                      <span className="sku-tag">{h.sku_id}</span>
+                      <span className="ml-auto font-mono text-2xs text-ink-400 tabular-nums">
+                        {h.score.toFixed(3)}
+                      </span>
+                    </div>
+                    <p className="pl-7 text-sm leading-6 text-ink-200 line-clamp-3">{h.text}</p>
+                  </li>
+                ))}
+              </ol>
+            </section>
+
+            <section className="min-w-0 xl:sticky xl:top-20 xl:self-start">
+              <div className="mb-3 flex items-baseline gap-2">
+                <h2 className="label">연결 그래프</h2>
+                <span className="font-mono text-2xs text-ink-500">
+                  상위 5개 상품과 직접 연결된 브랜드, 카테고리, 성분, 관심사, 채널. 노드 {graph.nodes.length}개, 관계 {graph.edges.length}개
+                </span>
+              </div>
+              {graph.nodes.length > 0 ? (
+                <CytoscapeView
+                  graph={graph}
+                  anchorIds={anchorIds}
+                  height={GRAPH_HEIGHT}
+                />
+              ) : (
+                <p className="notice">이 결과의 그래프를 불러오지 못했습니다.</p>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+    </>
   );
 }

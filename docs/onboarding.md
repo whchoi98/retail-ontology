@@ -60,16 +60,16 @@ Before pushing, run the same gates CI runs (~15s total):
 
 ```bash
 # 1. Python AST validation
-python3 -m compileall -q api data scripts
+python3 -m compileall -q api data scripts ontology
 
 # 2. TypeScript type-check
 (cd web && npx tsc --noEmit)
 (cd infra-cdk && npx tsc --noEmit)
 
-# 3. Offline pytest suite (28 tests)
+# 3. Offline pytest suite (798 tests; 6 skip without DOC_STORE_TEST_DSN)
 pytest tests -q
 
-# 4. CDK snapshot tests
+# 4. CDK snapshot + deployed-state contract tests (26)
 (cd infra-cdk && npx jest --ci)
 ```
 
@@ -83,7 +83,7 @@ source .venv/bin/activate
 ONTOLOGY_ENV=dev uvicorn api.main:app --reload --port 8000
 
 # Frontend
-(cd web && NEXT_PUBLIC_API_BASE=http://localhost:8000 npm run dev)
+(cd web && NEXT_PUBLIC_API_BASE_URL=http://localhost:8000 npm run dev)
 ```
 
 For most demo work you don't need to run locally — the deployed CloudFront URL serves both pieces. Local dev is only required for debugging Lambda@Edge or making tight UI iteration loops.

@@ -1,457 +1,283 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { Download, FileText } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Check, Download, FileText, RotateCcw, Square } from 'lucide-react';
 
-import * as api from '@/lib/api-client';
+import type { ChatPhase } from '@/lib/api-client';
+import { PageHeader } from '@/components/PageHeader';
 import { MarkdownView } from '@/components/MarkdownView';
+import { chatFileName, chatMarkdown, downloadChatPdf, downloadText } from '@/lib/chat-export';
+import { CHAT_MESSAGE_MAX } from '@/lib/input-limits';
+import { useAgentChat } from '@/lib/use-agent-chat';
 
-type ChatMessage = {
-  role: 'user' | 'assistant';
-  text: string;
-  toolLogs?: { tool: string; input: unknown }[];
-};
-
-// 10 demo prompts spanning the 5-persona spine (임산부 / 4세 아이 / 캠퍼 /
-// 민감성 피부 / 글루텐 알레르기) + membership + price + seasonal hooks.
-// Click → instant send so the demo flow stays one-touch.
-const SUGGESTED_PROMPTS: { label: string; persona: string }[] = [
-  { label: '임신 6개월, 카페인 없는 따뜻한 음료 추천',           persona: '임산부' },
-  { label: '4세 아이 간식, 글루텐프리·견과류 없이',                persona: '4세 아이' },
-  { label: '다음 주 캠핑 BBQ 식자재 챙겨줘',                       persona: '캠퍼' },
-  { label: '민감성 피부에 부담 없는 클렌저',                       persona: '민감성 피부' },
-  { label: '글루텐 알레르기인데 라면 대신 뭐 먹을까?',             persona: '글루텐' },
-  { label: '시카 성분 들어간 가성비 좋은 토너',                    persona: '민감성 피부' },
-  { label: '추석 선물세트 5만원 이하로 추천',                      persona: '계절성' },
-  { label: '임산부에게 안전한 비건 화장품',                        persona: '임산부' },
-  { label: '신학기 어린이 영양제 추천',                            persona: '4세 아이' },
-  { label: 'VIP 회원인데 최근 구매가 줄었어, 신상 추천',           persona: '멤버십' },
+// Ten prompts across the five spine personas plus seasonal and membership
+// questions. A click sends the prompt.
+const SAMPLES: { label: string; topic: string }[] = [
+  { label: '임신 6개월, 카페인 없는 따뜻한 음료 추천',       topic: '임산부' },
+  { label: '4세 아이 간식, 글루텐프리이고 견과류 없이',      topic: '4세 아이' },
+  { label: '다음 주 캠핑 BBQ 식자재 챙겨줘',                 topic: '캠퍼' },
+  { label: '민감성 피부에 부담 없는 클렌저',                 topic: '민감성 피부' },
+  { label: '글루텐 알레르기인데 라면 대신 뭐 먹을까?',       topic: '글루텐 알레르기' },
+  { label: '시카 성분 들어간 가성비 좋은 토너',              topic: '민감성 피부' },
+  { label: '추석 선물세트 5만원 이하로 추천',                topic: '계절' },
+  { label: '임산부에게 안전한 비건 화장품',                  topic: '임산부' },
+  { label: '신학기 어린이 영양제 추천',                      topic: '4세 아이' },
+  { label: 'VIP 회원인데 최근 구매가 줄었어, 신상 추천',     topic: '멤버십' },
 ];
 
-const PERSONA_TONE: Record<string, string> = {
-  '임산부':       'border-pink-500/40   bg-pink-500/10   text-pink-200',
-  '4세 아이':     'border-amber-500/40  bg-amber-500/10  text-amber-200',
-  '캠퍼':         'border-emerald-500/40 bg-emerald-500/10 text-emerald-200',
-  '민감성 피부':  'border-rose-500/40   bg-rose-500/10   text-rose-200',
-  '글루텐':       'border-violet-500/40 bg-violet-500/10 text-violet-200',
-  '계절성':       'border-orange-500/40 bg-orange-500/10 text-orange-200',
-  '멤버십':       'border-fuchsia-500/40 bg-fuchsia-500/10 text-fuchsia-200',
+// Names for the phases the agent emits (api/services/agent.py). A tool phase
+// (`tool:<name>`) shows the tool's own name.
+const PHASE_LABEL: Record<string, string> = {
+  guardrail: '입력 가드레일',
+  memory: '메모리 저장',
+  bedrock: 'Sonnet 5.5 추론',
+  'guardrail-out': '응답 가드레일',
 };
 
-// Phase chip palette — guardrail bookends + bedrock rounds + per-tool
-// stages. Unknown phases (e.g. dynamic tool names) fall through to slate.
-const PHASE_META: Record<string, { label: string; tone: string }> = {
-  guardrail:     { label: '입력 가드레일',         tone: 'border-rose-500/40   bg-rose-500/10   text-rose-200' },
-  memory:        { label: '메모리 저장',           tone: 'border-cyan-500/40   bg-cyan-500/10   text-cyan-200' },
-  bedrock:       { label: 'Sonnet 5.5 추론',        tone: 'border-orange-500/40 bg-orange-500/10 text-orange-200' },
-  'guardrail-out': { label: '응답 가드레일',       tone: 'border-rose-500/40   bg-rose-500/10   text-rose-200' },
-};
-
-function phaseToneFor(name: string): { label: string; tone: string } {
-  if (PHASE_META[name]) return PHASE_META[name];
-  // Tool phase chips share an emerald tone — distinguishes them from the
-  // bedrock/guardrail bookends without exploding the palette.
-  if (name.startsWith('tool:')) {
-    return { label: name.replace('tool:', '🔧 '), tone: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' };
+function phaseLabel(p: ChatPhase): string {
+  if (p.name.startsWith('tool:')) return p.name.slice(5);
+  if (p.name === 'bedrock') {
+    const round = p.detail?.match(/round (\d+)/)?.[1];
+    return round ? `${PHASE_LABEL.bedrock} ${round}회차` : PHASE_LABEL.bedrock;
   }
-  return { label: name, tone: 'border-slate-500/40 bg-slate-500/10 text-slate-200' };
+  return PHASE_LABEL[p.name] ?? p.name;
 }
 
+// Both panes end at the bottom of the viewport: 56px header + 24px padding
+// above and below.
+const PANE_HEIGHT = 'lg:h-[calc(100vh-6.5rem)]';
+
 export default function ChatPage() {
-  const [sessionId] = useState(() => `sess_${crypto.randomUUID()}`);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const { sessionId, messages, streaming, phases, toolLog, send, stop, reset } =
+    useAgentChat({ sessionPrefix: 'sess' });
   const [input, setInput] = useState('');
-  const [streaming, setStreaming] = useState(false);
-  const [toolLog, setToolLog] = useState<{ tool: string; input: unknown }[]>([]);
-  const [phases, setPhases] = useState<api.ChatPhase[]>([]);
-  const abortRef = useRef<AbortController | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Set by 「중단」: once the input is enabled again, focus returns to it (the
+  // stop button that was pressed has been replaced by the send button).
+  const refocusRef = useRef(false);
 
-  // Single entry point used by both the input box and the suggested-prompt
-  // chips. `text` is the message to send; we push it onto messages, kick the
-  // SSE stream, and feed delta/log/stop events into UI state.
-  async function sendMessage(text: string) {
-    const trimmed = text.trim();
-    if (!trimmed || streaming) return;
-    const userMsg: ChatMessage = { role: 'user', text: trimmed };
-    setMessages((m) => [...m, userMsg, { role: 'assistant', text: '', toolLogs: [] }]);
+  // Follow the answer as it arrives.
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [messages]);
+
+  useEffect(() => {
+    if (streaming || !refocusRef.current) return;
+    refocusRef.current = false;
+    inputRef.current?.focus();
+  }, [streaming]);
+
+  function submit(text: string) {
+    if (!text.trim() || streaming) return;
     setInput('');
-    setStreaming(true);
-    setToolLog([]);
-    setPhases([]);
+    send(text);
+  }
 
-    const controller = new AbortController();
-    abortRef.current = controller;
-    let assistantText = '';
-    const sessionToolLogs: { tool: string; input: unknown }[] = [];
+  function stopAnswer() {
+    refocusRef.current = true;
+    stop();
+  }
 
+  async function exportPdf() {
+    if (messages.length === 0 || exporting) return;
+    setExportError(null);
+    setExporting(true);
     try {
-      await api.chatStream(
-        { session_id: sessionId, message: trimmed },
-        (event) => {
-          if (event.type === 'phase') {
-            setPhases((p) => [...p, event.data]);
-          } else if (event.type === 'log') {
-            sessionToolLogs.push(event.data);
-            setToolLog((logs) => [...logs, event.data]);
-          } else if (event.type === 'delta') {
-            assistantText += event.data.text;
-            setMessages((m) => {
-              const last = m[m.length - 1];
-              return [
-                ...m.slice(0, -1),
-                { ...last, text: assistantText, toolLogs: [...sessionToolLogs] },
-              ];
-            });
-          } else if (event.type === 'stop') {
-            setMessages((m) => {
-              const last = m[m.length - 1];
-              return [
-                ...m.slice(0, -1),
-                { ...last, text: event.data.final, toolLogs: [...sessionToolLogs] },
-              ];
-            });
-          }
-        },
-        controller.signal,
-      );
+      await downloadChatPdf(sessionId, messages);
     } catch (e) {
-      const errText = e instanceof Error ? e.message : 'stream error';
-      setMessages((m) => [...m, { role: 'assistant', text: `[오류] ${errText}` }]);
+      setExportError(e instanceof Error ? e.message : String(e));
     } finally {
-      setStreaming(false);
-      abortRef.current = null;
-    }
-  }
-
-  // ─── Export helpers ────────────────────────────────────────────────────
-
-  function buildMarkdown(): string {
-    const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
-    const lines: string[] = [
-      `# 대화형 에이전트 대화 기록`,
-      ``,
-      `- 세션: \`${sessionId}\``,
-      `- 추출: ${stamp}`,
-      `- 메시지 수: ${messages.length}`,
-      ``,
-      `---`,
-      ``,
-    ];
-    messages.forEach((m, i) => {
-      lines.push(`## ${i + 1}. ${m.role === 'user' ? '사용자' : '에이전트'}`);
-      lines.push('');
-      lines.push(m.text || '_(빈 메시지)_');
-      lines.push('');
-      if (m.role === 'assistant' && m.toolLogs && m.toolLogs.length > 0) {
-        lines.push(`<details><summary>도구 호출 ${m.toolLogs.length}건</summary>`);
-        lines.push('');
-        m.toolLogs.forEach((t) => {
-          lines.push(`- **${t.tool}** \`${JSON.stringify(t.input)}\``);
-        });
-        lines.push('');
-        lines.push(`</details>`);
-        lines.push('');
-      }
-    });
-    return lines.join('\n');
-  }
-
-  function downloadMarkdown() {
-    if (messages.length === 0) return;
-    const md = buildMarkdown();
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `chat-${sessionId.replace('sess_', '')}-${Date.now()}.md`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  }
-
-  // Direct PDF download via jsPDF + html2canvas. Build a printable
-  // container off-screen, capture as canvas (Korean OS fonts render as
-  // pixels — no font embedding needed), paginate into A4 pages, save.
-  // Dynamic import keeps the 200KB+ pdf libs out of the initial bundle.
-  async function downloadPdf() {
-    if (messages.length === 0) return;
-    const [{ default: jsPDF }, { default: html2canvas }] = await Promise.all([
-      import('jspdf'),
-      import('html2canvas'),
-    ]);
-
-    const host = document.createElement('div');
-    // Off-screen but laid out at a deterministic width so html2canvas
-    // captures consistent pixel dimensions across viewports.
-    host.style.position = 'fixed';
-    host.style.left = '-10000px';
-    host.style.top = '0';
-    host.style.width = '760px';
-    host.style.padding = '24px 28px';
-    host.style.background = '#ffffff';
-    host.style.color = '#111';
-    host.style.fontFamily = "'Noto Sans KR', system-ui, sans-serif";
-    host.style.fontSize = '13px';
-    host.style.lineHeight = '1.65';
-
-    const h1 = document.createElement('h1');
-    h1.textContent = `대화 기록 — ${sessionId}`;
-    h1.style.fontSize = '18px';
-    h1.style.borderBottom = '2px solid #444';
-    h1.style.paddingBottom = '6px';
-    h1.style.margin = '0 0 12px';
-    host.appendChild(h1);
-
-    const meta = document.createElement('div');
-    meta.style.fontSize = '11px'; meta.style.color = '#666'; meta.style.marginBottom = '14px';
-    meta.textContent = `추출 ${new Date().toISOString().slice(0, 19).replace('T', ' ')} · 메시지 ${messages.length}`;
-    host.appendChild(meta);
-
-    messages.forEach((m, i) => {
-      const wrap = document.createElement('div');
-      wrap.style.margin = '8px 0 14px';
-      wrap.style.padding = '10px 14px';
-      wrap.style.border = '1px solid #d8dbe1';
-      wrap.style.borderRadius = '8px';
-      wrap.style.background = m.role === 'user' ? '#eef3fc' : '#fafbfc';
-      wrap.style.pageBreakInside = 'avoid';
-
-      const lbl = document.createElement('div');
-      lbl.style.fontSize = '10px'; lbl.style.fontWeight = '700';
-      lbl.style.color = '#666'; lbl.style.textTransform = 'uppercase';
-      lbl.style.letterSpacing = '0.05em'; lbl.style.marginBottom = '4px';
-      lbl.textContent = `${i + 1}. ${m.role === 'user' ? '사용자' : '에이전트'}`;
-      wrap.appendChild(lbl);
-
-      const body = document.createElement('div');
-      body.style.whiteSpace = 'pre-wrap';
-      body.style.wordBreak = 'break-word';
-      body.style.fontSize = '12.5px';
-      body.style.lineHeight = '1.6';
-      body.textContent = m.text || '(빈 메시지)';
-      wrap.appendChild(body);
-
-      if (m.role === 'assistant' && m.toolLogs && m.toolLogs.length > 0) {
-        const tools = document.createElement('div');
-        tools.style.fontSize = '10px'; tools.style.color = '#555';
-        tools.style.marginTop = '6px';
-        const summary = document.createElement('div');
-        summary.textContent = `도구 호출 ${m.toolLogs.length}건:`;
-        tools.appendChild(summary);
-        const ul = document.createElement('ul');
-        ul.style.margin = '4px 0 0 18px'; ul.style.padding = '0';
-        m.toolLogs.forEach((t) => {
-          const li = document.createElement('li');
-          const name = document.createElement('strong'); name.textContent = t.tool;
-          li.appendChild(name);
-          const code = document.createElement('span');
-          code.style.fontFamily = 'ui-monospace, Menlo, monospace';
-          code.style.fontSize = '10.5px';
-          code.style.background = '#eef0f3';
-          code.style.padding = '0 3px';
-          code.style.borderRadius = '2px';
-          code.style.marginLeft = '4px';
-          code.textContent = JSON.stringify(t.input);
-          li.appendChild(code);
-          ul.appendChild(li);
-        });
-        tools.appendChild(ul);
-        wrap.appendChild(tools);
-      }
-      host.appendChild(wrap);
-    });
-
-    document.body.appendChild(host);
-    try {
-      const canvas = await html2canvas(host, {
-        scale: 2,                 // sharper for high-DPI screens / print zoom
-        backgroundColor: '#ffffff',
-        useCORS: true,
-        logging: false,
-      });
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const imgWidth = pageWidth;
-      const imgHeight = (canvas.height * imgWidth) / canvas.width;
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
-
-      // Paginate — slot the same image at offset position over multiple
-      // pages. jsPDF clips by page, so each addPage shows the next slice.
-      let heightLeft = imgHeight;
-      let position = 0;
-      pdf.addImage(imgData, 'JPEG', 0, position, imgWidth, imgHeight);
-      heightLeft -= pageHeight;
-      while (heightLeft > 0) {
-        position -= pageHeight;
-        pdf.addPage();
-        pdf.addImage(imgData, 'JPEG', 0, position, imgWidth, imgHeight);
-        heightLeft -= pageHeight;
-      }
-      pdf.save(`chat-${sessionId.replace('sess_', '')}-${Date.now()}.pdf`);
-    } finally {
-      host.remove();
+      setExporting(false);
     }
   }
 
   return (
-    <div className="mx-auto max-w-7xl px-6 py-8 grid lg:grid-cols-[1fr_360px] gap-6">
-      <section className="flex flex-col h-[calc(100vh-180px)]">
-        <div className="flex items-start gap-3">
-          <div className="flex-1">
-            <h1 className="text-2xl font-bold">시나리오 B · 대화형 에이전트</h1>
-            <p className="text-sm text-slate-500 mb-4">
-              AgentCore Memory + Bedrock Converse tool-use. 우측 패널에 도구 호출이 실시간 표시됩니다.
+    <>
+      <PageHeader
+        code="B"
+        title="대화형 에이전트"
+        meta="Bedrock Converse 도구 호출(Sonnet 5.5), 도구 7종, AgentCore Memory, Guardrails"
+      />
+
+      <div className="mx-auto w-full max-w-[1500px] px-6 py-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <section className={`flex min-h-[32rem] flex-col gap-4 ${PANE_HEIGHT}`}>
+          <div className="flex min-h-8 items-center gap-3">
+            <p className="min-w-0 flex-1 text-sm text-ink-400">
+              질문마다 에이전트가 필요한 도구를 골라 호출합니다. 호출 내역은 오른쪽에 순서대로 표시됩니다
             </p>
+            {messages.length > 0 && (
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={reset}
+                  className="btn btn-sm btn-secondary"
+                  title="대화를 지우고 새 세션으로 시작"
+                >
+                  <RotateCcw strokeWidth={1.5} aria-hidden /> 새 대화
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadText(chatFileName(sessionId, 'md'), chatMarkdown(sessionId, messages))}
+                  className="btn btn-sm btn-secondary"
+                  title="대화 기록을 .md 파일로 저장"
+                >
+                  <FileText strokeWidth={1.5} aria-hidden /> MD
+                </button>
+                <button
+                  type="button"
+                  onClick={exportPdf}
+                  disabled={exporting}
+                  className="btn btn-sm btn-secondary"
+                  title="대화 기록을 .pdf 파일로 저장"
+                >
+                  <Download strokeWidth={1.5} aria-hidden /> PDF
+                </button>
+              </div>
+            )}
           </div>
-          {messages.length > 0 && (
-            <div className="flex items-center gap-2 mt-1">
-              <button
-                type="button"
-                onClick={downloadMarkdown}
-                className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 hover:border-brand-500 hover:text-brand-600 dark:hover:text-brand-300 transition"
-                title="대화 기록을 .md 파일로 다운로드"
-              >
-                <FileText className="w-3.5 h-3.5" /> MD
-              </button>
-              <button
-                type="button"
-                onClick={downloadPdf}
-                className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 hover:border-brand-500 hover:text-brand-600 dark:hover:text-brand-300 transition"
-                title="대화 기록을 .pdf 파일로 다운로드 (한글 OS 폰트)"
-              >
-                <Download className="w-3.5 h-3.5" /> PDF
-              </button>
-            </div>
+
+          {exportError && (
+            <div role="alert" className="notice notice-bad">PDF를 만들지 못했습니다. {exportError}</div>
           )}
-        </div>
 
-        {/* Input form — placed at the top so the layout matches the
-            search and insights pages (form / chips / progress / output). */}
-        <form
-          onSubmit={(e) => { e.preventDefault(); sendMessage(input); }}
-          className="flex gap-2 mb-3"
-        >
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            disabled={streaming}
-            placeholder="메시지를 입력하세요"
-            className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 outline-none focus:ring-2 focus:ring-brand-500 disabled:opacity-50"
-          />
-          <button
-            type="submit"
-            disabled={!input.trim() || streaming}
-            className="px-5 py-2 rounded-lg bg-brand-600 text-white disabled:bg-slate-300 hover:bg-brand-500 transition"
-          >
-            {streaming ? '응답 중…' : '전송'}
-          </button>
-        </form>
+          <form onSubmit={(e) => { e.preventDefault(); submit(input); }} className="flex gap-2">
+            <input
+              ref={inputRef}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              disabled={streaming}
+              maxLength={CHAT_MESSAGE_MAX}
+              aria-label="에이전트에게 보낼 질문"
+              placeholder="상품, 성분, 재고, 배송을 질문"
+              className="field min-w-0 flex-1"
+            />
+            {/* Distinct keys: without them React reuses the one <button> and flips its
+                type to "submit" inside the click, so 「중단」 would also submit the form. */}
+            {streaming ? (
+              <button
+                key="stop"
+                type="button"
+                onClick={stopAnswer}
+                title="응답 생성을 중단합니다. 지금까지 받은 내용은 남습니다"
+                className="btn btn-danger"
+              >
+                <Square strokeWidth={1.5} aria-hidden /> 중단
+              </button>
+            ) : (
+              <button key="send" type="submit" disabled={!input.trim()} className="btn btn-primary">
+                전송
+              </button>
+            )}
+          </form>
 
-        {/* Streaming phase strip — visible while the agent is working,
-            collapsed once the stop event arrives. */}
-        {(streaming || phases.length > 0) && (
-          <div className="mb-4 rounded-lg border border-slate-200 dark:border-ink-700 bg-white dark:bg-ink-900 p-3">
-            <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-ink-400 font-semibold mb-2 flex items-center gap-2">
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse-soft" />
-              에이전트 진행 중 — {phases.length}단계
-            </div>
-            <ol className="flex flex-wrap items-center gap-2">
+          {(streaming || phases.length > 0) && (
+            <ol className="flex flex-wrap items-center gap-2" aria-label="에이전트 단계">
               {phases.map((p, i) => {
-                const meta = phaseToneFor(p.name);
+                // Phases arrive as they start, so the last one is the one running.
+                const live = streaming && i === phases.length - 1;
                 return (
-                  <li
-                    key={i}
-                    className={`flex items-center gap-1.5 text-[11px] font-mono px-2 py-1 rounded border ${meta.tone}`}
-                  >
-                    <span className="text-[9px] opacity-60">{i + 1}.</span>
-                    <span className="font-semibold">{meta.label}</span>
-                    {p.detail && <span className="opacity-70">— {p.detail}</span>}
+                  <li key={i} className="tag max-w-full">
+                    {live
+                      ? <span className="live-dot" aria-hidden />
+                      : <Check className="h-3 w-3 shrink-0 text-ink-500" strokeWidth={1.5} aria-hidden />}
+                    <span className="truncate">{phaseLabel(p)}</span>
                   </li>
                 );
               })}
-              {streaming && (
-                <li className="text-[11px] font-mono px-2 py-1 rounded border border-slate-300/30 bg-slate-300/5 text-slate-400 animate-pulse-soft">
-                  다음 단계…
-                </li>
-              )}
             </ol>
-          </div>
-        )}
+          )}
 
-        {/* Suggested prompts — clickable chips that auto-send. Hidden once
-            the conversation has started so the chat history isn't cluttered. */}
-        {messages.length === 0 && (
-          <div className="mb-5">
-            <div className="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-2">
-              추천 질문 — 클릭하면 바로 전송됩니다
-            </div>
-            <div className="grid sm:grid-cols-2 gap-2">
-              {SUGGESTED_PROMPTS.map((p, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  disabled={streaming}
-                  onClick={() => sendMessage(p.label)}
-                  className="group flex items-start gap-2 text-left px-3 py-2.5 rounded-lg border border-slate-300/40 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-brand-500/60 hover:bg-brand-50 dark:hover:bg-brand-900/20 transition disabled:opacity-50"
-                >
-                  <span
-                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 mt-0.5 ${
-                      PERSONA_TONE[p.persona] ?? 'border-slate-500/40 bg-slate-500/10 text-slate-300'
-                    }`}
-                  >
-                    {p.persona}
-                  </span>
-                  <span className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed group-hover:text-brand-700 dark:group-hover:text-brand-200">
-                    {p.label}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="flex-1 overflow-y-auto space-y-4 pr-2">
-          {messages.map((m, i) => (
-            <div
-              key={i}
-              className={`p-3 rounded-lg ${
-                m.role === 'user'
-                  ? 'bg-brand-50 dark:bg-brand-900/30 ml-12'
-                  : 'bg-slate-100 dark:bg-slate-800 mr-12'
-              }`}
-            >
-              <div className="text-xs font-semibold mb-1 opacity-60">
-                {m.role === 'user' ? '사용자' : '에이전트'}
+          {messages.length === 0 && (
+            <div>
+              <div className="label mb-2">추천 질문</div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {SAMPLES.map((s) => (
+                  <button key={s.label} type="button" onClick={() => submit(s.label)} className="chip">
+                    <span className="min-w-0 flex-1">{s.label}</span>
+                    <span className="shrink-0 text-xs text-ink-500">{s.topic}</span>
+                  </button>
+                ))}
               </div>
-              {m.role === 'user'
-                ? <p className="text-sm whitespace-pre-wrap leading-relaxed">{m.text}</p>
-                : <MarkdownView text={m.text || (streaming ? '…' : '')} />}
             </div>
-          ))}
-        </div>
-      </section>
+          )}
 
-      <aside className="border-l border-slate-200 dark:border-slate-700 pl-4">
-        <h2 className="text-sm font-semibold mb-3">도구 호출 로그 (Gateway)</h2>
-        {toolLog.length === 0 && (
-          <p className="text-xs text-slate-400">아직 도구 호출이 없습니다.</p>
-        )}
-        <ul className="space-y-2">
-          {toolLog.map((t, i) => (
-            <li
-              key={i}
-              className="p-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-            >
-              <div className="font-mono text-xs text-brand-600">{t.tool}</div>
-              <pre className="text-xs text-slate-500 overflow-x-auto whitespace-pre-wrap break-all mt-1">
-                {JSON.stringify(t.input, null, 2)}
-              </pre>
-            </li>
-          ))}
-        </ul>
-      </aside>
-    </div>
+          <div
+            ref={scrollRef}
+            role="log"
+            aria-live="polite"
+            aria-busy={streaming}
+            aria-label="대화 내용"
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-2"
+          >
+            {messages.map((m, i) => {
+              const waiting = streaming && i === messages.length - 1 && !m.text;
+              return (
+                <div
+                  key={i}
+                  className={`rounded-lg border border-ink-700 p-4 ${
+                    m.role === 'user' ? 'ml-12 bg-ink-800' : 'mr-12 bg-ink-900'
+                  }`}
+                >
+                  <div className="label mb-2">{m.role === 'user' ? '사용자' : '에이전트'}</div>
+                  {m.role === 'user' ? (
+                    <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ink-100">{m.text}</p>
+                  ) : waiting ? (
+                    <p className="flex items-center gap-2 text-sm text-ink-500">
+                      <span className="live-dot" aria-hidden /> 답변을 준비하고 있습니다
+                    </p>
+                  ) : (
+                    m.text && <MarkdownView text={m.text} />
+                  )}
+                  {m.error && (
+                    <div role="alert" className="notice notice-bad mt-2 flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden />
+                      <span className="min-w-0 break-words">{m.error}</span>
+                    </div>
+                  )}
+                  {m.stopped && (
+                    <div className="mt-2 flex items-center gap-2 text-xs text-ink-500">
+                      <Square className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden />
+                      중단됨
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <aside className={`card p-4 lg:overflow-y-auto ${PANE_HEIGHT}`}>
+          <div className="mb-3 flex items-baseline gap-2">
+            <h2 className="label">도구 호출 로그</h2>
+            {toolLog.length > 0 && (
+              <span className="font-mono text-2xs text-ink-500">{toolLog.length}건</span>
+            )}
+          </div>
+          {toolLog.length === 0 ? (
+            <p className="text-xs leading-5 text-ink-500">
+              에이전트가 도구를 호출하면 이름과 입력값이 여기에 쌓입니다
+            </p>
+          ) : (
+            <ol>
+              {toolLog.map((t, i) => (
+                <li key={i} className="border-t border-ink-700 py-3 first:border-t-0 first:pt-0 last:pb-0">
+                  <div className="flex items-center gap-2">
+                    <span className="w-4 font-mono text-2xs text-ink-500 tabular-nums">{i + 1}</span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-100">{t.tool}</span>
+                  </div>
+                  <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all pl-6 font-mono text-2xs leading-4 text-ink-400">
+                    {JSON.stringify(t.input, null, 2)}
+                  </pre>
+                </li>
+              ))}
+            </ol>
+          )}
+        </aside>
+      </div>
+    </>
   );
 }

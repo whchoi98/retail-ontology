@@ -1,5 +1,5 @@
 """
-Operations Console (Phase 4 P2) — /api/ops/{ingest,guardrail,memory,eval,cost}.
+Operations Console (Phase 4 P2) — /api/ops/{ingest,guardrail,memory,eval,cost,trace,resources,stores}.
 
 Read-only telemetry for the demo's "what's actually running" panel:
   • ingest    — Neptune node counts by label + OpenSearch doc count
@@ -8,6 +8,9 @@ Read-only telemetry for the demo's "what's actually running" panel:
   • eval      — 30 wow-query pass/fail scoreboard (cached run output)
   • cost      — daily AWS spend (Bedrock / Neptune / OpenSearch / total) via
                 Cost Explorer + last-N-day sparkline
+  • resources — state of the AWS resources the demo runs on (services/infra_status.py)
+  • stores    — what the graph, the search index and the document store hold
+                (services/store_contents.py)
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ from api.aws_clients import bedrock_agentcore, session as boto_session
 from api.config import get_settings
 from api.middleware_auth import request_actor_id
 from api.services import agent as agent_svc, memory as memory_svc, neptune, search as search_svc
+from api.services import infra_status, store_contents
 
 router = APIRouter(tags=["ops"])
 logger = logging.getLogger("ontology.ops")
@@ -456,3 +460,26 @@ def trace_events(limit: int = 50, session_id: Optional[str] = None) -> TraceResp
         ],
         total=len(items),
     )
+
+
+# ─── /ops/resources ─────────────────────────────────────────────────────────
+
+@router.get("/ops/resources", response_model=infra_status.InfraStatus)
+def resources() -> infra_status.InfraStatus:
+    """State of the ECS services, the Neptune and Aurora clusters, the
+    OpenSearch Serverless collection, the CloudFront distribution and the
+    Cognito user pool, plus the models the API is configured to call. A group
+    that could not be read carries the reason in `error`; the request itself
+    still answers 200. Read at most once per 30 s per task."""
+    return infra_status.collect()
+
+
+# ─── /ops/stores ────────────────────────────────────────────────────────────
+
+@router.get("/ops/stores", response_model=store_contents.StoreContents)
+def stores() -> store_contents.StoreContents:
+    """What the three data stores hold: classes and relationship types of the
+    graph, documents of the search index, definitions in the document store.
+    Same rules as /ops/resources: each store answers on its own, a figure that
+    was not read is null (never zero), read at most once per 30 s per task."""
+    return store_contents.collect()

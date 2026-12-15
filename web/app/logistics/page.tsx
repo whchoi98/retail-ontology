@@ -1,23 +1,44 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import {
-  Truck, Snowflake, Building2, Package, Activity, AlertTriangle, Boxes,
-  MessageSquare, ListChecks,
-} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { X } from 'lucide-react';
 
 import * as api from '@/lib/api-client';
-import { KoreaMapView, Marker as MapMarker, Lane } from '@/components/map/KoreaMapView';
+import { PageHeader } from '@/components/PageHeader';
+import { KpiStrip } from '@/components/KpiStrip';
 import { LogisticsChatPanel } from '@/components/LogisticsChatPanel';
+import {
+  KoreaMapView, MarkerLegend, MARKER_TYPES, MARKER_TYPE_LABEL,
+  type Lane, type Marker as MapMarker, type MarkerType,
+} from '@/components/map/KoreaMapView';
+import { fmtDecimal, fmtInt, fmtPct } from '@/lib/format';
+import { useLatestRequest } from '@/lib/use-latest-request';
 
 type RightTab = 'detail' | 'chat';
 
-const TYPE_LABEL: Record<string, string> = {
-  mfr:      '제조사 DC',
-  rdc:      '채널 RDC',
-  '3pl':    '3PL 허브',
-  lastmile: 'Last-mile',
+// Carrier.mode as the generator writes it (data/synthetic/logistics.py).
+const CARRIER_MODE: Record<string, string> = {
+  parcel: '택배',
+  ftl: '화물',
+  cold: '냉장 운송',
 };
+
+// Only a shipment that needs attention takes a colour.
+const SHIPMENT_STATUS: Record<string, { label: string; className: string }> = {
+  delivered: { label: '배송 완료', className: 'badge' },
+  in_transit: { label: '운송 중', className: 'badge' },
+  delayed: { label: '지연', className: 'badge badge-warn' },
+  exception: { label: '예외', className: 'badge badge-bad' },
+};
+
+/** Rows shown of what the API returns (30 shipments, 30 inventory rows). */
+const SHIPMENTS_SHOWN = 8;
+const INVENTORY_SHOWN = 12;
+const INVENTORY_LIMIT = 30;
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
 
 export default function LogisticsPage() {
   const [data, setData] = useState<api.LogisticsNetworkResponse | null>(null);
@@ -25,37 +46,78 @@ export default function LogisticsPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedWh, setSelectedWh] = useState<string | null>(null);
+  const [selectedCarrier, setSelectedCarrier] = useState<string | null>(null);
   const [detail, setDetail] = useState<api.WarehouseDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [inventory, setInventory] = useState<api.InventoryListResponse | null>(null);
   const [showLanes, setShowLanes] = useState(true);
-  const [typeFilter, setTypeFilter] = useState<Set<string>>(new Set(['mfr','rdc','3pl','lastmile']));
+  const [typeFilter, setTypeFilter] = useState<Set<MarkerType>>(() => new Set(MARKER_TYPES));
   const [rightTab, setRightTab] = useState<RightTab>('detail');
+  const beginNetwork = useLatestRequest();
+  const beginDetail = useLatestRequest();
 
-  useEffect(() => {
-    api.logisticsNetwork().then(setData).catch((e) =>
-      setError(e instanceof Error ? e.message : String(e))
-    ).finally(() => setLoading(false));
-    api.logisticsStatus().then(setKpi).catch(() => { /* KPI is non-essential */ });
-  }, []);
+  const loadNetwork = useCallback(() => {
+    const isLatest = beginNetwork();
+    setLoading(true);
+    setError(null);
+    api.logisticsNetwork()
+      .then((d) => { if (isLatest()) setData(d); })
+      .catch((e) => { if (isLatest()) setError(errorText(e)); })
+      .finally(() => { if (isLatest()) setLoading(false); });
+    // The figures above the map are an extra; the map works without them.
+    api.logisticsStatus()
+      .then((k) => { if (isLatest()) setKpi(k); })
+      .catch(() => {});
+  }, [beginNetwork]);
 
-  useEffect(() => {
-    if (!selectedWh) { setDetail(null); setInventory(null); return; }
-    let cancelled = false;
-    // Switch back to detail tab when user clicks a warehouse on the map.
-    setRightTab('detail');
+  useEffect(loadNetwork, [loadNetwork]);
+
+  const loadDetail = useCallback((whId: string) => {
+    const isLatest = beginDetail();
+    setDetail(null);
+    setInventory(null);
+    setDetailError(null);
     setDetailLoading(true);
-    api.warehouseDetail(selectedWh)
-      .then((d) => { if (!cancelled) setDetail(d); })
-      .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)); })
-      .finally(() => { if (!cancelled) setDetailLoading(false); });
-    api.inventoryAtWarehouse(selectedWh, 30)
-      .then((inv) => { if (!cancelled) setInventory(inv); })
-      .catch(() => { if (!cancelled) setInventory(null); });
-    return () => { cancelled = true; };
-  }, [selectedWh]);
+    api.warehouseDetail(whId)
+      .then((d) => { if (isLatest()) setDetail(d); })
+      .catch((e) => { if (isLatest()) setDetailError(errorText(e)); })
+      .finally(() => { if (isLatest()) setDetailLoading(false); });
+    api.inventoryAtWarehouse(whId, INVENTORY_LIMIT)
+      .then((inv) => { if (isLatest()) setInventory(inv); })
+      .catch(() => { if (isLatest()) setInventory(null); });
+  }, [beginDetail]);
 
-  // Build markers + lanes from network response.
+  function selectWarehouse(whId: string | null) {
+    setSelectedWh(whId);
+    if (whId) {
+      // A marker tap is a question about that site: bring its panel forward.
+      setRightTab('detail');
+      loadDetail(whId);
+    } else {
+      beginDetail(); // drops whatever is still in flight
+      setDetail(null);
+      setInventory(null);
+      setDetailError(null);
+      setDetailLoading(false);
+    }
+  }
+
+  function toggleCarrier(carrierId: string) {
+    const next = selectedCarrier === carrierId ? null : carrierId;
+    setSelectedCarrier(next);
+    // The selection is only visible on the lanes.
+    if (next) setShowLanes(true);
+  }
+
+  function toggleType(t: MarkerType) {
+    setTypeFilter((prev) => {
+      const next = new Set(prev);
+      if (next.has(t)) next.delete(t); else next.add(t);
+      return next;
+    });
+  }
+
   const markers: MapMarker[] = useMemo(() => {
     if (!data) return [];
     return data.warehouses
@@ -66,375 +128,397 @@ export default function LogisticsPage() {
         type: w.type,
         coordinates: [w.lng, w.lat] as [number, number],
         cold: w.cold_chain,
-        tone: selectedWh === w.wh_id ? 'highlight' : 'normal',
       }));
-  }, [data, selectedWh, typeFilter]);
+  }, [data, typeFilter]);
 
+  // A lane is drawn when both of its ends are; the lanes of the selected
+  // carrier and of the selected warehouse are the highlighted ones.
   const lanes: Lane[] = useMemo(() => {
     if (!data || !showLanes) return [];
     const whById = new Map(data.warehouses.map((w) => [w.wh_id, w]));
-    const visible = (id: string) => {
-      const w = whById.get(id);
-      return w ? typeFilter.has(w.type) : false;
-    };
-    return data.routes
-      .filter((r) => visible(r.from_wh_id) && visible(r.to_wh_id))
-      .map((r) => {
-        const a = whById.get(r.from_wh_id);
-        const b = whById.get(r.to_wh_id);
-        if (!a || !b) return null;
-        return {
-          id: r.route_id,
-          from: [a.lng, a.lat] as [number, number],
-          to:   [b.lng, b.lat] as [number, number],
-          carrier_id: r.carrier_id,
-        };
-      })
-      .filter(Boolean) as Lane[];
-  }, [data, showLanes, typeFilter]);
+    const out: Lane[] = [];
+    for (const r of data.routes) {
+      const a = whById.get(r.from_wh_id);
+      const b = whById.get(r.to_wh_id);
+      if (!a || !b || !typeFilter.has(a.type) || !typeFilter.has(b.type)) continue;
+      const on =
+        (selectedCarrier !== null && r.carrier_id === selectedCarrier) ||
+        (selectedWh !== null && (r.from_wh_id === selectedWh || r.to_wh_id === selectedWh));
+      out.push({
+        id: r.route_id,
+        from: [a.lng, a.lat],
+        to: [b.lng, b.lat],
+        carrier_id: r.carrier_id,
+        tone: on ? 'highlight' : 'normal',
+      });
+    }
+    return out;
+  }, [data, showLanes, typeFilter, selectedCarrier, selectedWh]);
 
-  const toggleType = (t: string) => {
-    const n = new Set(typeFilter);
-    if (n.has(t)) n.delete(t); else n.add(t);
-    setTypeFilter(n);
-  };
+  const routesByCarrier = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of data?.routes ?? []) m.set(r.carrier_id, (m.get(r.carrier_id) ?? 0) + 1);
+    return m;
+  }, [data]);
 
-  const selectedWhRow = data && selectedWh
-    ? data.warehouses.find((w) => w.wh_id === selectedWh) || null
+  const highlightedLanes = lanes.filter((l) => l.tone === 'highlight').length;
+  const hasColdSite = markers.some((m) => m.cold);
+
+  const kpis = kpi
+    ? [
+        {
+          label: '운송 중 출하',
+          value: fmtInt(kpi.in_transit + kpi.delayed),
+          delta: `정상 ${fmtInt(kpi.in_transit)}건, 지연 ${fmtInt(kpi.delayed)}건`,
+        },
+        {
+          // on_time_rate is delivered / total in the API, not a punctuality measure.
+          label: '배송 완료율',
+          value: fmtPct(kpi.on_time_rate),
+          delta: `전체 ${fmtInt(kpi.total_shipments)}건 중 ${fmtInt(kpi.delivered)}건 완료`,
+        },
+        {
+          label: '평균 운송 시간',
+          value: `${fmtDecimal(kpi.avg_transit_hours, 1)}시간`,
+          delta: '출하가 지나는 구간의 계획 시간 평균',
+        },
+        {
+          label: '예외 출하',
+          value: fmtInt(kpi.exception),
+          delta: '상태가 예외인 출하',
+        },
+        {
+          label: '주요 이벤트',
+          value: fmtInt(kpi.active_events),
+          delta: '심각도 3 이상',
+        },
+      ]
     : null;
 
+  const meta = data
+    ? `거점 ${data.warehouses.length}개, 구간 ${data.routes.length}개, 운송사 ${data.carriers.length}개, Neptune openCypher 조회, 물류 도우미는 Sonnet 5.5 도구 호출`
+    : 'Neptune openCypher 조회, 물류 도우미는 Sonnet 5.5 도구 호출';
+
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="h-14 border-b border-ink-700 bg-ink-900 flex items-center px-6">
-        <div className="text-xs text-ink-400">시나리오 H · 물류 네트워크</div>
-        <span className="ml-3 text-[10px] font-mono px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-300 border border-teal-500/30">
-          한국 17 시도 · {data?.warehouses.length ?? '…'} 거점 · {data?.routes.length ?? '…'} lane
-        </span>
-      </header>
+    <>
+      <PageHeader code="H" title="물류 네트워크" meta={meta} />
 
-      <div className="flex-1 px-6 py-6 max-w-[1500px] mx-auto w-full flex flex-col gap-5 min-h-0">
-        <div>
-          <h1 className="text-2xl font-bold text-ink-50 mb-1 flex items-center gap-2">
-            <Truck className="w-6 h-6 text-teal-400" /> 물류 네트워크
-          </h1>
-          <p className="text-sm text-ink-400">
-            제조사 DC → 3PL 허브 → 채널 RDC → Last-mile 거점을 한국 지도에 시각화. 거점 클릭 시 입출고 route + 최근 shipment 30건 표시.
-          </p>
-        </div>
+      {/* On a wide screen the page is exactly one viewport: the figures and the
+          filters take what they need, the two panes share the rest and scroll
+          on their own. */}
+      <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-5 px-6 py-6 xl:h-[calc(100vh-3.5rem)] xl:min-h-[46rem]">
+        {kpis && <KpiStrip kpis={kpis} />}
 
-        {/* KPI strip — 5 cards */}
-        {kpi && (
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5">
-            <KpiCard
-              icon={Activity}
-              label="활성 출하"
-              value={(kpi.in_transit + kpi.delayed).toLocaleString()}
-              sub={`${kpi.in_transit.toLocaleString()} in-transit · ${kpi.delayed.toLocaleString()} 지연`}
-              tone="cyan"
-            />
-            <KpiCard
-              icon={Activity}
-              label="OTD 준수율"
-              value={`${(kpi.on_time_rate * 100).toFixed(1)}%`}
-              sub={`${kpi.delivered.toLocaleString()} / ${kpi.total_shipments.toLocaleString()} 배송 완료`}
-              tone={kpi.on_time_rate >= 0.7 ? 'emerald' : 'amber'}
-            />
-            <KpiCard
-              icon={Truck}
-              label="평균 transit"
-              value={`${kpi.avg_transit_hours}h`}
-              sub="route 계획 기준 가중 평균"
-              tone="teal"
-            />
-            <KpiCard
-              icon={AlertTriangle}
-              label="예외 출하"
-              value={kpi.exception.toLocaleString()}
-              sub="paret damaged · 재처리 필요"
-              tone={kpi.exception > 0 ? 'rose' : 'emerald'}
-            />
-            <KpiCard
-              icon={AlertTriangle}
-              label="활성 이벤트"
-              value={kpi.active_events.toLocaleString()}
-              sub="severity ≥ 3"
-              tone={kpi.active_events > 0 ? 'amber' : 'emerald'}
-            />
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <div className="flex items-center gap-2">
+            <span className="label">거점 유형</span>
+            <div className="seg" role="group" aria-label="거점 유형">
+              {MARKER_TYPES.map((t) => (
+                <button key={t} type="button" aria-pressed={typeFilter.has(t)} onClick={() => toggleType(t)}>
+                  {MARKER_TYPE_LABEL[t]}
+                </button>
+              ))}
+            </div>
           </div>
-        )}
-
-        <div className="flex flex-wrap gap-2 items-center">
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-ink-400">거점 유형:</span>
-            {(['mfr','rdc','3pl','lastmile'] as const).map((t) => (
-              <button
-                key={t}
-                onClick={() => toggleType(t)}
-                className={[
-                  'text-xs px-2.5 py-1 rounded-full border transition',
-                  typeFilter.has(t)
-                    ? 'border-teal-500/60 bg-teal-500/15 text-teal-200'
-                    : 'border-ink-700 bg-ink-800 text-ink-400',
-                ].join(' ')}
-              >
-                {TYPE_LABEL[t]}
-              </button>
-            ))}
-          </div>
-          <button
-            onClick={() => setShowLanes((s) => !s)}
-            className={[
-              'text-xs px-3 py-1 rounded border transition ml-2',
-              showLanes
-                ? 'border-teal-500/60 bg-teal-500/15 text-teal-200'
-                : 'border-ink-700 bg-ink-800 text-ink-400',
-            ].join(' ')}
-          >
-            {showLanes ? 'Lane 표시' : 'Lane 숨김'}
-          </button>
+          <label className="flex items-center gap-2 text-xs text-ink-300">
+            <input
+              type="checkbox"
+              checked={showLanes}
+              onChange={(e) => setShowLanes(e.target.checked)}
+              className="h-4 w-4 accent-accent-500"
+            />
+            구간 표시
+          </label>
+          {/* What the two filters leave on the map. It sits here, not in the
+              legend row, so that row keeps one line when a selection adds an entry. */}
+          {data && (
+            <span className="ml-auto font-mono text-2xs tabular-nums text-ink-500">
+              표시 중인 거점 {markers.length}개, 구간 {lanes.length}개
+            </span>
+          )}
         </div>
 
         {error && (
-          <div className="p-3 rounded-md bg-red-500/10 text-red-300 border border-red-500/30 text-sm">
-            오류: {error}
+          <div className="notice notice-bad flex items-center gap-3" role="alert">
+            <span className="min-w-0 flex-1 break-words">물류 네트워크를 불러오지 못했습니다. {error}</span>
+            <button type="button" onClick={loadNetwork} className="btn btn-sm btn-secondary shrink-0">
+              다시 시도
+            </button>
           </div>
         )}
+
         {loading && !data && (
-          <div className="text-sm text-ink-400 italic">네트워크 로딩 중…</div>
+          <p className="flex items-center gap-2 text-sm text-ink-400">
+            <span className="live-dot" aria-hidden /> 물류 네트워크를 불러오는 중
+          </p>
         )}
 
         {data && (
-          <div className="grid xl:grid-cols-[minmax(0,1fr)_380px] gap-5 flex-1 min-h-0">
-            <section className="rounded-lg border border-ink-700 bg-ink-900 p-2 min-h-[720px] overflow-hidden">
-              <KoreaMapView
-                markers={markers}
-                lanes={lanes}
-                selectedMarkerId={selectedWh}
-                onMarkerClick={(id) => setSelectedWh(id)}
-                showLanes={showLanes}
-                height={760}
-              />
+          <div className="grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1fr)_380px] xl:grid-rows-[minmax(0,1fr)]">
+            <section className="card flex h-[40rem] flex-col overflow-hidden xl:h-auto xl:min-h-0">
+              <div className="relative min-h-0 flex-1">
+                <div className="absolute inset-0 p-2">
+                  <KoreaMapView
+                    markers={markers}
+                    lanes={lanes}
+                    selectedMarkerId={selectedWh}
+                    onMarkerClick={selectWarehouse}
+                    showLanes={showLanes}
+                    height="100%"
+                  />
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-t border-ink-700 px-4 py-3">
+                {markers.length > 0 ? (
+                  <MarkerLegend types={MARKER_TYPES.filter((t) => typeFilter.has(t))} cold={hasColdSite} />
+                ) : (
+                  <span className="text-2xs text-ink-500">거점 유형을 하나 이상 선택하세요</span>
+                )}
+                {showLanes && lanes.length > 0 && (
+                  <ul className="flex items-center gap-4 text-2xs text-ink-400">
+                    <li className="flex items-center gap-2">
+                      <span className="h-px w-5 bg-ink-500" aria-hidden /> 구간
+                    </li>
+                    {highlightedLanes > 0 && (
+                      <li className="flex items-center gap-2">
+                        <span className="h-0.5 w-5 bg-ink-100" aria-hidden /> 선택한 구간
+                      </li>
+                    )}
+                  </ul>
+                )}
+              </div>
             </section>
 
-            <aside className="rounded-lg border border-ink-700 bg-ink-900 flex flex-col min-h-[720px] xl:min-h-0 overflow-hidden">
-              {/* Tab bar */}
-              <div className="flex border-b border-ink-700 shrink-0">
-                <button
-                  onClick={() => setRightTab('detail')}
-                  className={[
-                    'flex-1 px-3 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 transition border-b-2',
-                    rightTab === 'detail'
-                      ? 'border-teal-400 text-teal-200 bg-teal-500/5'
-                      : 'border-transparent text-ink-400 hover:text-ink-200 hover:bg-ink-800/50',
-                  ].join(' ')}
-                >
-                  <ListChecks className="w-3.5 h-3.5" />
-                  거점·운송사
-                </button>
-                <button
-                  onClick={() => setRightTab('chat')}
-                  className={[
-                    'flex-1 px-3 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 transition border-b-2 relative',
-                    rightTab === 'chat'
-                      ? 'border-teal-400 text-teal-200 bg-teal-500/5'
-                      : 'border-transparent text-ink-400 hover:text-ink-200 hover:bg-ink-800/50',
-                  ].join(' ')}
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  물류 도우미
-                  {rightTab !== 'chat' && (
-                    <span className="absolute top-1.5 right-3 w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse-soft" />
-                  )}
-                </button>
-              </div>
-
-              {/* Tab content */}
-              <div className="flex-1 overflow-hidden p-3 min-h-0">
-              {rightTab === 'chat' ? (
-                <LogisticsChatPanel />
-              ) : (
-              <div className="h-full overflow-y-auto space-y-4 pr-1">
-              {/* Carrier legend */}
-              <section>
-                <h2 className="text-xs uppercase tracking-wider text-ink-400 font-semibold mb-2">운송사</h2>
-                <ul className="space-y-1">
-                  {data.carriers.map((c) => (
-                    <li key={c.carrier_id} className="flex items-center gap-2 text-xs">
-                      <span
-                        className="w-3 h-3 rounded-sm border border-ink-700"
-                        style={{ backgroundColor: CARRIER_HEX[c.carrier_id] || '#64748b' }}
-                      />
-                      <span className="text-ink-200">{c.name_ko}</span>
-                      <span className="text-[10px] font-mono text-ink-500 ml-auto">{c.mode}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-
-              {/* Selected warehouse detail */}
-              {selectedWh && (
-                <section className="border-t border-ink-700 pt-3">
-                  <h2 className="text-xs uppercase tracking-wider text-ink-400 font-semibold mb-2 flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-teal-400" /> 선택된 거점
-                  </h2>
-                  {detailLoading && <p className="text-xs text-ink-500 italic">상세 로딩 중…</p>}
-                  {detail && (
-                    <div className="space-y-2">
-                      <div>
-                        <div className="text-sm font-semibold text-ink-100">{detail.name_ko}</div>
-                        <div className="text-[11px] font-mono text-ink-400">
-                          {TYPE_LABEL[detail.type]} · {detail.region_name_ko || detail.region_code}
-                        </div>
-                        <div className="text-[10px] text-ink-400 mt-1">
-                          용량 {detail.capacity_pallets.toLocaleString()} pallets
-                          {detail.cold_chain && (
-                            <span className="ml-2 inline-flex items-center gap-0.5 text-cyan-300">
-                              <Snowflake className="w-3 h-3" /> 냉장
-                            </span>
-                          )}
-                          {detail.operator_label && <span className="ml-2 text-orange-300">운영: {detail.operator_label}</span>}
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 text-[11px]">
-                        <div className="p-2 rounded border border-ink-700 bg-ink-800">
-                          <div className="text-ink-400">입고 lane</div>
-                          <div className="text-ink-100 font-mono">{detail.inbound_routes.length}</div>
-                        </div>
-                        <div className="p-2 rounded border border-ink-700 bg-ink-800">
-                          <div className="text-ink-400">출고 lane</div>
-                          <div className="text-ink-100 font-mono">{detail.outbound_routes.length}</div>
-                        </div>
-                      </div>
-                      {detail.recent_shipments.length > 0 && (
-                        <div>
-                          <h3 className="text-[10px] uppercase tracking-wider text-ink-400 font-semibold mt-3 mb-1.5 flex items-center gap-1">
-                            <Package className="w-3 h-3" /> 최근 shipment
-                          </h3>
-                          <ul className="space-y-1">
-                            {detail.recent_shipments.slice(0, 8).map((s) => (
-                              <li key={s.shipment_id}
-                                  className="px-2 py-1 rounded border border-ink-700 bg-ink-800 text-[10px] flex items-center gap-2">
-                                <span className="font-mono text-ink-300">{s.shipment_id}</span>
-                                <span className={[
-                                  'font-mono px-1.5 rounded',
-                                  s.status === 'delivered' ? 'text-emerald-300 bg-emerald-500/10' :
-                                  s.status === 'in_transit' ? 'text-cyan-300 bg-cyan-500/10' :
-                                  s.status === 'delayed' ? 'text-amber-300 bg-amber-500/10' :
-                                  'text-rose-300 bg-rose-500/10',
-                                ].join(' ')}>
-                                  {s.status}
-                                </span>
-                                <span className="text-ink-500 ml-auto">{s.dispatched_at?.slice(5)}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                      {inventory && inventory.rows.length > 0 && (
-                        <div>
-                          <h3 className="text-[10px] uppercase tracking-wider text-ink-400 font-semibold mt-3 mb-1.5 flex items-center gap-1">
-                            <Boxes className="w-3 h-3" /> 보유 재고
-                            <span className="ml-auto font-mono text-[9px] text-ink-500">
-                              {inventory.total_skus} SKU · {inventory.total_pallets} pallets
-                            </span>
-                          </h3>
-                          <ul className="space-y-1">
-                            {inventory.rows.slice(0, 12).map((r) => {
-                              const usage = r.capacity_pallets > 0
-                                ? Math.min(100, Math.round((r.on_hand_pallets / r.capacity_pallets) * 100))
-                                : 0;
-                              return (
-                                <li key={r.inv_id}
-                                    className="px-2 py-1 rounded border border-ink-700 bg-ink-800 text-[10px]">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-ink-100 truncate flex-1" title={r.sku_id}>
-                                      {r.sku_name_ko || r.sku_id}
-                                    </span>
-                                    {r.temperature === 'cold' && (
-                                      <Snowflake className="w-3 h-3 text-cyan-400 shrink-0" />
-                                    )}
-                                    <span className="font-mono text-ink-200 shrink-0">
-                                      {r.on_hand_pallets}/{r.capacity_pallets}p
-                                    </span>
-                                  </div>
-                                  <div className="mt-0.5 flex items-center gap-1.5">
-                                    <div className="flex-1 h-1 rounded bg-ink-900 overflow-hidden">
-                                      <div
-                                        className={[
-                                          'h-full rounded',
-                                          usage > 80 ? 'bg-rose-400' :
-                                          usage > 50 ? 'bg-amber-400' : 'bg-emerald-400',
-                                        ].join(' ')}
-                                        style={{ width: `${usage}%` }}
-                                      />
-                                    </div>
-                                    <span className="font-mono text-[9px] text-ink-500 shrink-0">
-                                      {r.days_of_cover}일
-                                    </span>
-                                  </div>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </section>
-              )}
-              {!selectedWh && (
-                <div className="border-t border-ink-700 pt-3 text-xs text-ink-500 italic">
-                  지도에서 거점을 클릭하면 상세 정보가 표시됩니다.
+            <aside className="card flex h-[40rem] flex-col overflow-hidden xl:h-auto xl:min-h-0">
+              <div className="shrink-0 border-b border-ink-700 p-2">
+                <div className="seg flex w-full" role="tablist" aria-label="오른쪽 패널">
                   <button
-                    onClick={() => setRightTab('chat')}
-                    className="block mt-2 text-teal-300 hover:text-teal-200 not-italic"
+                    type="button"
+                    role="tab"
+                    aria-selected={rightTab === 'detail'}
+                    onClick={() => setRightTab('detail')}
+                    className="flex-1 justify-center"
                   >
-                    또는 물류 도우미 탭에서 자연어로 질문하세요 →
+                    거점과 운송사
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={rightTab === 'chat'}
+                    onClick={() => setRightTab('chat')}
+                    className="flex-1 justify-center"
+                  >
+                    물류 도우미
                   </button>
                 </div>
-              )}
               </div>
-              )}
+
+              {/* Both panels stay mounted, so a conversation survives a look at
+                  the other tab. */}
+              <div role="tabpanel" hidden={rightTab !== 'chat'} className="min-h-0 flex-1 p-4">
+                <LogisticsChatPanel />
+              </div>
+
+              <div
+                role="tabpanel"
+                hidden={rightTab !== 'detail'}
+                className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4"
+              >
+                <section>
+                  <div className="mb-2 flex items-baseline gap-2">
+                    <h2 className="label">운송사</h2>
+                    <span className="text-2xs text-ink-500">선택하면 그 운송사의 구간이 밝게 표시됩니다</span>
+                  </div>
+                  <ul className="flex flex-col gap-1">
+                    {data.carriers.map((c) => {
+                      const on = selectedCarrier === c.carrier_id;
+                      return (
+                        <li key={c.carrier_id}>
+                          <button
+                            type="button"
+                            aria-pressed={on}
+                            onClick={() => toggleCarrier(c.carrier_id)}
+                            className={`flex h-8 w-full items-center gap-3 rounded-md px-2 text-left text-xs transition-colors ${
+                              on
+                                ? 'bg-ink-800 text-ink-100 ring-1 ring-inset ring-ink-600'
+                                : 'text-ink-300 hover:bg-ink-800 hover:text-ink-100'
+                            }`}
+                          >
+                            <span className="min-w-0 flex-1 truncate">{c.name_ko}</span>
+                            <span className="shrink-0 text-ink-500">{CARRIER_MODE[c.mode] ?? c.mode}</span>
+                            <span className="w-14 shrink-0 text-right font-mono text-2xs tabular-nums text-ink-500">
+                              구간 {routesByCarrier.get(c.carrier_id) ?? 0}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+
+                <section className="border-t border-ink-700 pt-4">
+                  <div className="mb-2 flex min-h-6 items-center gap-2">
+                    <h2 className="label">선택한 거점</h2>
+                    {selectedWh && (
+                      <button
+                        type="button"
+                        onClick={() => selectWarehouse(null)}
+                        className="btn btn-sm btn-ghost -mr-2 ml-auto"
+                      >
+                        <X strokeWidth={1.5} aria-hidden /> 선택 해제
+                      </button>
+                    )}
+                  </div>
+
+                  {!selectedWh && (
+                    <div className="space-y-3">
+                      <p className="text-xs leading-5 text-ink-500">
+                        지도에서 거점을 누르면 입출고 구간 수, 최근 출하, 보유 재고가 여기에 표시되고 연결된 구간이 지도에서 밝아집니다
+                      </p>
+                      <button type="button" onClick={() => setRightTab('chat')} className="btn btn-sm btn-secondary">
+                        물류 도우미에게 질문
+                      </button>
+                    </div>
+                  )}
+
+                  {selectedWh && detailLoading && (
+                    <p className="flex items-center gap-2 text-xs text-ink-500">
+                      <span className="live-dot" aria-hidden /> 거점 정보를 불러오는 중
+                    </p>
+                  )}
+
+                  {selectedWh && detailError && (
+                    <div className="notice notice-bad flex items-center gap-3" role="alert">
+                      <span className="min-w-0 flex-1 break-words">거점 정보를 불러오지 못했습니다. {detailError}</span>
+                      <button
+                        type="button"
+                        onClick={() => loadDetail(selectedWh)}
+                        className="btn btn-sm btn-secondary shrink-0"
+                      >
+                        다시 시도
+                      </button>
+                    </div>
+                  )}
+
+                  {detail && <WarehouseDetail detail={detail} inventory={inventory} />}
+                </section>
               </div>
             </aside>
           </div>
         )}
       </div>
-    </div>
+    </>
   );
 }
 
-function KpiCard({
-  icon: Icon, label, value, sub, tone,
+function WarehouseDetail({
+  detail, inventory,
 }: {
-  icon: React.ComponentType<{ className?: string }>;
-  label: string; value: string; sub: string;
-  tone: 'cyan' | 'teal' | 'emerald' | 'amber' | 'rose';
+  detail: api.WarehouseDetailResponse;
+  inventory: api.InventoryListResponse | null;
 }) {
-  const tones: Record<typeof tone, string> = {
-    cyan:    'border-cyan-500/40 text-cyan-300',
-    teal:    'border-teal-500/40 text-teal-300',
-    emerald: 'border-emerald-500/40 text-emerald-300',
-    amber:   'border-amber-500/40 text-amber-300',
-    rose:    'border-rose-500/40 text-rose-300',
-  };
+  const shipments = detail.recent_shipments;
+  const rows = inventory?.rows ?? [];
+
   return (
-    <div className={`rounded-lg border bg-ink-800 p-3 ${tones[tone]}`}>
-      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider opacity-90">
-        <Icon className="w-3 h-3" /> {label}
+    <div className="space-y-4">
+      <div>
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 truncate text-sm font-medium text-ink-100">{detail.name_ko}</span>
+          <span className="sku-tag shrink-0">{detail.wh_id}</span>
+        </div>
+        <div className="mt-1 text-xs text-ink-400">
+          {MARKER_TYPE_LABEL[detail.type] ?? detail.type}, {detail.region_name_ko || detail.region_code}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-400">
+          <span className="tabular-nums">용량 {fmtInt(detail.capacity_pallets)}팔레트</span>
+          {detail.cold_chain && <span className="badge">콜드체인</span>}
+          {detail.operator_label && <span>운영 {detail.operator_label}</span>}
+        </div>
       </div>
-      <div className="text-xl font-bold text-ink-50 font-mono mt-0.5">{value}</div>
-      <div className="text-[10px] text-ink-400 mt-0.5 truncate" title={sub}>{sub}</div>
+
+      <dl className="grid grid-cols-2 gap-2">
+        <div className="rounded-md border border-ink-700 bg-ink-800 px-3 py-2">
+          <dt className="text-2xs text-ink-500">입고 구간</dt>
+          <dd className="font-mono text-sm tabular-nums text-ink-100">{detail.inbound_routes.length}</dd>
+        </div>
+        <div className="rounded-md border border-ink-700 bg-ink-800 px-3 py-2">
+          <dt className="text-2xs text-ink-500">출고 구간</dt>
+          <dd className="font-mono text-sm tabular-nums text-ink-100">{detail.outbound_routes.length}</dd>
+        </div>
+      </dl>
+
+      <div>
+        <div className="mb-2 flex items-baseline gap-2">
+          <h3 className="label">최근 출하</h3>
+          <span className="font-mono text-2xs tabular-nums text-ink-500">
+            {shipments.length > SHIPMENTS_SHOWN
+              ? `${shipments.length}건 중 ${SHIPMENTS_SHOWN}건`
+              : `${shipments.length}건`}
+          </span>
+        </div>
+        {shipments.length === 0 ? (
+          <p className="text-xs text-ink-500">이 거점을 지나는 출하가 없습니다</p>
+        ) : (
+          <ul>
+            {shipments.slice(0, SHIPMENTS_SHOWN).map((s) => {
+              const status = SHIPMENT_STATUS[String(s.status)] ?? { label: String(s.status), className: 'badge' };
+              return (
+                <li
+                  key={s.shipment_id}
+                  className="flex h-8 items-center gap-2 border-t border-ink-700 first:border-t-0"
+                >
+                  <span className="sku-tag">{s.shipment_id}</span>
+                  <span className={status.className}>{status.label}</span>
+                  <span className="ml-auto font-mono text-2xs tabular-nums text-ink-500">
+                    {String(s.dispatched_at ?? '').slice(5)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      {rows.length > 0 && inventory && (
+        <div>
+          <div className="mb-2 flex items-baseline gap-2">
+            <h3 className="label">보유 재고</h3>
+            <span className="font-mono text-2xs tabular-nums text-ink-500">
+              보유량 상위 SKU {fmtInt(inventory.total_skus)}개, {fmtInt(inventory.total_pallets)}팔레트
+            </span>
+          </div>
+          <ul className="space-y-3">
+            {rows.slice(0, INVENTORY_SHOWN).map((r) => {
+              const usage = r.capacity_pallets > 0
+                ? Math.min(100, Math.round((r.on_hand_pallets / r.capacity_pallets) * 100))
+                : 0;
+              return (
+                <li key={r.inv_id}>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="min-w-0 flex-1 truncate text-ink-100" title={r.sku_id}>
+                      {r.sku_name_ko || r.sku_id}
+                    </span>
+                    {r.temperature === 'cold' && <span className="shrink-0 text-2xs text-ink-500">냉장</span>}
+                    <span className="shrink-0 font-mono text-2xs tabular-nums text-ink-300">
+                      {fmtInt(r.on_hand_pallets)}팔레트
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center gap-2">
+                    <div className="meter flex-1" title={`적재 한도 ${fmtInt(r.capacity_pallets)}팔레트의 ${usage}%`}>
+                      <span style={{ width: `${usage}%` }} />
+                    </div>
+                    <span className="w-9 shrink-0 text-right font-mono text-2xs tabular-nums text-ink-500">{usage}%</span>
+                    <span className="w-16 shrink-0 text-right font-mono text-2xs tabular-nums text-ink-500">
+                      {fmtDecimal(r.days_of_cover, 1)}일분
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
-
-const CARRIER_HEX: Record<string, string> = {
-  car_cj:      '#fb7185',
-  car_hanjin:  '#60a5fa',
-  car_lotte:   '#fbbf24',
-  car_post:    '#a78bfa',
-  car_coupang: '#34d399',
-  car_pantos:  '#94a3b8',
-  car_cold:    '#22d3ee',
-};

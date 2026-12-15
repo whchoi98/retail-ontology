@@ -10,6 +10,8 @@ Tools exposed to the model:
   - kb.retrieve           → Bedrock Knowledge Base
   - neptune.query         → openCypher subgraph fetch
   - memory.recall         → AgentCore Memory long-term
+  - metric_search / metric_run → the metric store: the model picks a stored
+    definition and its parameter values, it never writes Cypher (ADR-0019)
 """
 from __future__ import annotations
 
@@ -21,7 +23,9 @@ from typing import Any, Deque, Dict, Generator, List, Optional
 
 from api.aws_clients import bedrock_runtime, converse_params
 from api.config import get_settings
-from api.services import guardrails, kb, memory, neptune, search
+from api.services import guardrails, kb, memory, metrics, neptune, search
+from api.services.definitions import InvalidDefinition
+from api.services.store import NotFound, StoreUnavailable
 
 
 # In-process tool-call trace ring buffer for /api/ops/trace.
@@ -151,6 +155,39 @@ TOOL_SPECS = [
             }},
         }
     },
+    # ── Metric store (ADR-0019) ────────────────────────────────────────
+    {
+        "toolSpec": {
+            "name": "metric_search",
+            "description": (
+                "저장된 지표를 찾는다. 이름, 설명, 단위, 매개변수를 반환하고 질의문은 반환하지 않는다. "
+                "수치를 묻는 질문에는 먼저 이 도구로 맞는 지표가 있는지 확인한다."
+            ),
+            "inputSchema": {"json": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "찾는 지표를 설명하는 말. 비우면 전체 목록"},
+                },
+            }},
+        }
+    },
+    {
+        "toolSpec": {
+            "name": "metric_run",
+            "description": (
+                "metric_search가 반환한 지표 하나를 id로 실행한다. 저장된 정의만 실행하며 "
+                "Cypher는 받지 않는다. status가 ok일 때만 rows에 값이 있다."
+            ),
+            "inputSchema": {"json": {
+                "type": "object",
+                "required": ["metric_id"],
+                "properties": {
+                    "metric_id": {"type": "string", "description": "metric_search 결과의 id"},
+                    "params": {"type": "object", "description": "지표가 선언한 매개변수의 값"},
+                },
+            }},
+        }
+    },
 ]
 
 
@@ -186,6 +223,11 @@ SYSTEM_PROMPT = (
     "'마컬 송파 → 쿠팡 광주FC 최단 경로'): nearest_warehouses 또는 "
     "shortest_path 도구를 반드시 사용하세요. 도시명은 region_name으로 직접 전달.\n"
     "- 재고 조회: inventory_lookup\n"
+    "- 수치 질문(등급별 회원 수, 카테고리 매출, 캠페인 응답률, 물류센터 재고, 운송사별 출하 상태 등): "
+    "metric_search로 저장된 지표를 먼저 찾고, 맞는 지표가 있으면 metric_run으로 실행하세요. "
+    "매개변수는 metric_search 결과의 params를 따르고, 필요한 값을 모르면 사용자에게 물어보세요. "
+    "맞는 지표가 없으면 없다고 답하고, metric_run의 status가 ok가 아니면 값을 계산하지 못했다고 "
+    "답하세요. 수치를 추정해서 말하지 않습니다.\n"
     "도구 결과를 받으면 한국어로 핵심 수치(거리 km, 거점 이름, 회사, hop 수, 시간)를 "
     "요약해 사용자에게 답변하세요. 도구만 호출하고 끝내지 말 것. "
     "임산부에게 카페인/알코올, 미성년에게 성인 콘텐츠는 절대 권유하지 않습니다."
@@ -295,7 +337,29 @@ def _dispatch_tool(name: str, args: Dict[str, Any], *, actor_id: str) -> Any:
         return _tool_shortest_path(args)
     if name == "inventory_lookup":
         return _tool_inventory_lookup(args)
+    if name == "metric_search":
+        return {"metrics": metrics.search_metrics(str(args.get("query") or ""))}
+    if name == "metric_run":
+        return _tool_metric_run(args)
     raise ValueError(f"unknown tool: {name}")
+
+
+def _tool_metric_run(args: Dict[str, Any]) -> Dict[str, Any]:
+    """Run a stored metric by id. The model supplies an id and parameter
+    values; the Cypher that runs is the stored one, through the read-only
+    gateway. Every outcome that is not a figure says so in `status`."""
+    metric_id = str(args.get("metric_id") or "")
+    params = args.get("params") if isinstance(args.get("params"), dict) else {}
+    try:
+        return metrics.run_metric(metric_id, params)
+    except NotFound:
+        return {"status": "not_found", "metric_id": metric_id,
+                "note": "없는 지표입니다. metric_search로 id를 확인하세요"}
+    except InvalidDefinition as e:
+        return {"status": "invalid_params", "metric_id": metric_id, "problems": e.problems}
+    except StoreUnavailable:
+        return {"status": "store_unavailable", "metric_id": metric_id,
+                "note": "지표 저장소가 응답하지 않아 실행하지 못했습니다"}
 
 
 # ─── Logistics tool implementations ────────────────────────────────────────

@@ -1,227 +1,308 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Users, Sparkles, ShieldAlert, ShieldCheck, ChevronRight, Search as SearchIcon } from 'lucide-react';
+import { Search } from 'lucide-react';
 
 import * as api from '@/lib/api-client';
+import { PageHeader } from '@/components/PageHeader';
+import { fmtInt } from '@/lib/format';
+import { useLatestRequest } from '@/lib/use-latest-request';
 
+// Cytoscape imports browser-only globals; load client-side only.
 const CytoscapeView = dynamic(
   () => import('@/components/graph/CytoscapeView').then((m) => m.CytoscapeView),
   { ssr: false },
 );
 
+// The picker and the graph stay in view while the result column scrolls:
+// 56px header + 24px padding above and below.
+const PICKER_HEIGHT = 'xl:h-[calc(100vh-6.5rem)]';
+const GRAPH_HEIGHT = 'min(600px, calc(100vh - 12rem))';
+
+/** How many ingredient ids a row shows before "외 N개". */
+const ID_PREVIEW = 6;
+
+function IdList({ ids, limit = ID_PREVIEW }: { ids: string[]; limit?: number }) {
+  if (ids.length === 0) return <span className="text-xs text-ink-500">없음</span>;
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {ids.slice(0, limit).map((id) => <span key={id} className="sku-tag">{id}</span>)}
+      {ids.length > limit && (
+        <span className="text-2xs text-ink-500">외 {fmtInt(ids.length - limit)}개</span>
+      )}
+    </div>
+  );
+}
+
 export default function PersonaMatchPage() {
   const [personas, setPersonas] = useState<api.PersonaListItem[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [result, setResult] = useState<api.PersonaMatchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const beginList = useLatestRequest();
+  const beginMatch = useLatestRequest();
 
-  useEffect(() => {
-    api.listPersonas(60).then((r) => setPersonas(r.items)).catch((e) => setError(String(e)));
-  }, []);
+  const loadPersonas = useCallback(async () => {
+    const isLatest = beginList();
+    setListError(null);
+    try {
+      const r = await api.listPersonas(60);
+      if (isLatest()) setPersonas(r.items);
+    } catch (e) {
+      if (isLatest()) setListError(e instanceof Error ? e.message : String(e));
+    }
+  }, [beginList]);
 
-  useEffect(() => {
-    if (!selectedId) return;
-    let cancelled = false;
-    setLoading(true); setError(null); setResult(null);
-    api.personaMatch(selectedId, 10)
-      .then((r) => { if (!cancelled) setResult(r); })
-      .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [selectedId]);
+  useEffect(() => { loadPersonas(); }, [loadPersonas]);
 
-  const filteredPersonas = useMemo(() => {
+  async function match(personaId: string) {
+    // Picking another persona while one is loading: only the newest answer lands.
+    const isLatest = beginMatch();
+    setSelectedId(personaId);
+    setLoading(true);
+    setError(null);
+    setResult(null);
+    try {
+      const r = await api.personaMatch(personaId, 10);
+      if (isLatest()) setResult(r);
+    } catch (e) {
+      if (isLatest()) setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (isLatest()) setLoading(false);
+    }
+  }
+
+  const filtered = useMemo(() => {
     if (!personas) return [];
     const f = filter.trim().toLowerCase();
     if (!f) return personas;
     return personas.filter((p) =>
-      p.label_ko.toLowerCase().includes(f)
-      || (p.life_stage_ko ?? '').toLowerCase().includes(f)
-      || (p.narrative_ko ?? '').toLowerCase().includes(f),
+      String(p.label_ko ?? '').toLowerCase().includes(f)
+      || String(p.life_stage_ko ?? '').toLowerCase().includes(f)
+      || String(p.narrative_ko ?? '').toLowerCase().includes(f),
     );
   }, [personas, filter]);
 
-  return (
-    <div className="min-h-screen flex flex-col">
-      <header className="h-14 border-b border-ink-700 bg-ink-900 flex items-center px-6">
-        <div className="text-xs text-ink-400">시나리오 D · 페르소나 매칭</div>
-        <span className="ml-3 text-[10px] font-mono px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-300 border border-violet-500/30">
-          Persona → Concerns → Avoided/Preferred → Products
-        </span>
-      </header>
+  // The persona is the anchor of the graph; its node id is the graph's own.
+  const anchorIds = useMemo(() => {
+    const node = result?.subgraph.nodes.find((n) => n.data.label === 'Persona');
+    return node ? [node.data.id] : [];
+  }, [result]);
 
-      <div className="flex-1 grid xl:grid-cols-[340px_1fr_360px] min-h-0">
-        {/* List pane: persona picker */}
-        <aside className="border-r border-ink-700 bg-ink-900 flex flex-col min-h-0">
-          <div className="p-4 border-b border-ink-700">
-            <h2 className="text-sm font-semibold text-ink-100 flex items-center gap-2">
-              <Users className="w-4 h-4 text-violet-400" /> 페르소나 ({personas?.length ?? '…'})
-            </h2>
-            <p className="text-[10px] text-ink-400 mt-1 leading-relaxed">
-              합성 페르소나 40명 — 임산부·캠퍼·헬스챌린저·셀리악 워킹맘 등
+  return (
+    <>
+      <PageHeader
+        code="D"
+        title="페르소나 매칭"
+        meta="Neptune openCypher, 관심사 일치와 선호 성분은 가점, 회피 성분 포함은 위반"
+      />
+
+      <div className="mx-auto w-full max-w-[1500px] px-6 py-6 grid gap-6 xl:grid-cols-[320px_minmax(0,1fr)_minmax(0,420px)]">
+        <aside className={`card flex max-h-96 flex-col overflow-hidden xl:sticky xl:top-20 xl:max-h-none xl:self-start ${PICKER_HEIGHT}`}>
+          <div className="border-b border-ink-700 p-4">
+            <div className="flex items-baseline gap-2">
+              <h2 className="label">페르소나</h2>
+              {personas && (
+                <span className="font-mono text-2xs text-ink-500">{fmtInt(personas.length)}명</span>
+              )}
+            </div>
+            <p className="mt-1 text-2xs leading-4 text-ink-500">기준 페르소나가 먼저, 그다음은 관심사가 많은 순</p>
+            <div className="relative mt-3">
+              <Search
+                className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500"
+                strokeWidth={1.5}
+                aria-hidden
+              />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="이름, 생애 단계로 찾기"
+                aria-label="페르소나 찾기"
+                className="field field-sm w-full pl-8"
+              />
+            </div>
+          </div>
+
+          {listError ? (
+            <div className="p-4">
+              <div className="notice notice-bad flex flex-col gap-2" role="alert">
+                <span className="break-words">페르소나 목록을 불러오지 못했습니다. {listError}</span>
+                <button type="button" onClick={loadPersonas} className="btn btn-sm btn-secondary self-start">
+                  다시 시도
+                </button>
+              </div>
+            </div>
+          ) : !personas ? (
+            <p className="flex items-center gap-2 p-4 text-xs text-ink-500">
+              <span className="live-dot" aria-hidden /> 불러오는 중
             </p>
-          </div>
-          <div className="px-3 py-2 border-b border-ink-700 relative">
-            <SearchIcon className="absolute left-5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-ink-500" />
-            <input
-              value={filter} onChange={(e) => setFilter(e.target.value)}
-              placeholder="페르소나 필터"
-              className="w-full rounded bg-ink-800 border border-ink-700 text-xs pl-8 pr-3 py-1.5 text-ink-100 outline-none focus:border-violet-500 placeholder:text-ink-500"
-            />
-          </div>
-          <ul className="flex-1 overflow-y-auto">
-            {!personas && <li className="text-xs text-ink-500 italic p-4">로딩 중…</li>}
-            {filteredPersonas.map((p) => {
-              const active = p.persona_id === selectedId;
-              return (
-                <li key={p.persona_id}>
-                  <button
-                    onClick={() => setSelectedId(p.persona_id)}
-                    className={[
-                      'w-full text-left px-4 py-2.5 border-b border-ink-700/40 transition',
-                      active ? 'bg-violet-500/10 border-l-2 border-l-violet-500' : 'hover:bg-ink-800',
-                    ].join(' ')}
-                  >
-                    <div className="flex items-start gap-1">
-                      <div className={`text-sm font-medium truncate ${active ? 'text-violet-200' : 'text-ink-100'}`}>
-                        {p.label_ko}
-                      </div>
-                      {p.is_wow && (
-                        <Sparkles className="w-3 h-3 text-violet-300 shrink-0 mt-0.5" />
-                      )}
-                    </div>
-                    <div className="text-[10px] text-ink-400 truncate mt-0.5">
-                      {p.age && `${p.age}세 ·`} {p.life_stage_ko ?? ''} · concerns {p.concern_count}
-                    </div>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          ) : filtered.length === 0 ? (
+            <p className="p-4 text-xs text-ink-500">찾는 페르소나가 없습니다</p>
+          ) : (
+            <ul className="min-h-0 flex-1 overflow-y-auto py-1">
+              {filtered.map((p) => {
+                const meta = [
+                  p.age ? `${p.age}세` : null,
+                  p.life_stage_ko || null,
+                  `관심사 ${fmtInt(p.concern_count)}개`,
+                ].filter(Boolean).join(', ');
+                return (
+                  <li key={p.persona_id}>
+                    <button
+                      type="button"
+                      onClick={() => match(p.persona_id)}
+                      aria-pressed={p.persona_id === selectedId}
+                      className="block w-full px-4 py-2 text-left transition-colors hover:bg-ink-800 aria-pressed:bg-ink-800"
+                    >
+                      <span className="flex items-center gap-2">
+                        <span className="min-w-0 truncate text-sm text-ink-100">{p.label_ko}</span>
+                        {p.is_spine && <span className="tag shrink-0">기준</span>}
+                        {p.is_wow && <span className="tag shrink-0">대표</span>}
+                      </span>
+                      <span className="mt-1 block truncate text-2xs text-ink-500">{meta}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </aside>
 
-        {/* Center: header + recommendations + warnings */}
-        <section className="flex flex-col min-h-0 overflow-y-auto">
-          <div className="px-6 py-5">
-            <h1 className="text-2xl font-bold text-ink-50 mb-1 flex items-center gap-2">
-              <Users className="w-6 h-6 text-violet-400" /> 페르소나 매칭
-            </h1>
-            <p className="text-sm text-ink-400">
-              페르소나가 가진 Concern → 선호/회피 성분 → 제품 매칭. 위반 제품은 따로 표시됩니다.
-            </p>
-          </div>
-
+        <section className="flex min-w-0 flex-col gap-5">
           {error && (
-            <div className="mx-6 mb-4 p-3 rounded-md bg-red-500/10 text-red-300 border border-red-500/30 text-sm">
-              {error}
+            <div className="notice notice-bad flex items-center gap-3" role="alert">
+              <span className="min-w-0 flex-1 break-words">매칭하지 못했습니다. {error}</span>
+              {selectedId && (
+                <button type="button" onClick={() => match(selectedId)} className="btn btn-sm btn-secondary shrink-0">
+                  다시 시도
+                </button>
+              )}
             </div>
           )}
-          {loading && <div className="mx-6 text-sm text-ink-400">분석 중…</div>}
+
+          {loading && (
+            <p className="flex items-center gap-2 text-xs text-ink-400">
+              <span className="live-dot" aria-hidden /> 매칭 중
+            </p>
+          )}
+
+          {!result && !loading && !error && (
+            <p className="notice">
+              왼쪽에서 페르소나를 고르면 추천 제품과 회피 성분이 든 제품이 표시됩니다
+            </p>
+          )}
 
           {result && (
-            <div className="px-6 pb-6 space-y-5">
-              {/* Persona profile card */}
-              <article className="p-5 rounded-lg border border-violet-500/30 bg-gradient-to-br from-violet-500/10 to-violet-500/0">
-                <div className="text-[10px] uppercase tracking-wider text-violet-300 font-semibold mb-1">
-                  Persona profile
-                </div>
-                <h2 className="text-lg font-bold text-ink-50">{String(result.persona.label_ko ?? '')}</h2>
-                <p className="text-sm text-ink-300 leading-relaxed mt-1.5">
-                  {String(result.persona.narrative_ko ?? '')}
-                </p>
-                <div className="flex flex-wrap gap-1.5 mt-3">
-                  {result.concerns.map((c, i) => (
-                    <span key={i} className="text-[10px] font-mono px-2 py-0.5 rounded bg-ink-800 text-ink-200 border border-ink-700">
-                      {String(c.name_ko ?? c.concern_id)}
-                    </span>
-                  ))}
-                </div>
-                <div className="grid grid-cols-2 gap-3 mt-4 text-xs">
-                  <div>
-                    <div className="text-ink-400 mb-1">선호 성분 ({result.preferred_ingredients.length})</div>
-                    <div className="text-ink-200 font-mono text-[10px] leading-snug truncate">
-                      {result.preferred_ingredients.slice(0, 6).join(', ') || '—'}
-                    </div>
+            <>
+              <article className="card p-5">
+                <div className="label">선택한 페르소나</div>
+                <h2 className="mt-1 text-base font-medium text-ink-100">{String(result.persona.label_ko ?? '')}</h2>
+                {result.persona.narrative_ko && (
+                  <p className="mt-2 text-sm leading-6 text-ink-300">{String(result.persona.narrative_ko)}</p>
+                )}
+                {result.concerns.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-1">
+                    {result.concerns.map((c, i) => (
+                      <span key={String(c.concern_id ?? i)} className="badge">
+                        {String(c.name_ko ?? c.concern_id)}
+                      </span>
+                    ))}
                   </div>
-                  <div>
-                    <div className="text-ink-400 mb-1">회피 성분 ({result.avoided_ingredients.length})</div>
-                    <div className="text-rose-300 font-mono text-[10px] leading-snug truncate">
-                      {result.avoided_ingredients.slice(0, 6).join(', ') || '—'}
-                    </div>
+                )}
+                <dl className="mt-4 grid gap-4 border-t border-ink-700 pt-4 sm:grid-cols-2">
+                  <div className="min-w-0">
+                    <dt className="mb-2 text-xs text-ink-500">
+                      선호 성분 {fmtInt(result.preferred_ingredients.length)}개
+                    </dt>
+                    <dd><IdList ids={result.preferred_ingredients} /></dd>
                   </div>
-                </div>
+                  <div className="min-w-0">
+                    <dt className="mb-2 text-xs text-ink-500">
+                      회피 성분 {fmtInt(result.avoided_ingredients.length)}개
+                    </dt>
+                    <dd><IdList ids={result.avoided_ingredients} /></dd>
+                  </div>
+                </dl>
               </article>
 
-              {/* Recommendations */}
-              <article>
-                <h3 className="text-sm font-semibold text-ink-100 mb-2 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  추천 제품 ({result.recommendations.length})
-                </h3>
-                <ul className="grid sm:grid-cols-2 gap-2">
-                  {result.recommendations.map((p) => (
-                    <li key={p.sku_id} className="p-3 rounded-md border border-ink-700 bg-ink-800">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-[10px] font-mono text-ink-500">{p.sku_id}</span>
-                        <span className="text-[10px] font-mono text-emerald-300">+{p.score}</span>
-                      </div>
-                      <div className="text-sm text-ink-100 line-clamp-2">{p.name}</div>
-                      <div className="text-[10px] text-ink-400 mt-1">
-                        concerns +{p.concern_match} · prefer +{p.prefer_score}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </article>
-
-              {/* Warnings */}
-              {result.warnings.length > 0 && (
-                <article>
-                  <h3 className="text-sm font-semibold text-ink-100 mb-2 flex items-center gap-1.5">
-                    <ShieldAlert className="w-4 h-4 text-rose-400" />
-                    안전 경고 ({result.warnings.length})
-                  </h3>
-                  <ul className="grid sm:grid-cols-2 gap-2">
-                    {result.warnings.map((p) => (
-                      <li key={p.sku_id} className="p-3 rounded-md border border-rose-500/30 bg-rose-500/5">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-[10px] font-mono text-ink-500">{p.sku_id}</span>
-                          <span className="text-[10px] font-mono text-rose-300">위반 {p.violation_count}</span>
+              <section>
+                <div className="mb-3 flex items-baseline gap-2">
+                  <h3 className="label">추천 제품</h3>
+                  <span className="font-mono text-2xs text-ink-500">
+                    {fmtInt(result.recommendations.length)}건, 점수 높은 순
+                  </span>
+                </div>
+                {result.recommendations.length === 0 ? (
+                  <p className="notice">회피 성분 없이 이 페르소나의 관심사에 맞는 제품이 없습니다</p>
+                ) : (
+                  <ul className="grid gap-2 sm:grid-cols-2">
+                    {result.recommendations.map((p) => (
+                      <li key={p.sku_id} className="card p-4">
+                        <div className="mb-2 flex items-center gap-3">
+                          <span className="sku-tag">{p.sku_id}</span>
+                          <span className="ml-auto font-mono text-2xs text-ink-400 tabular-nums">
+                            점수 {fmtInt(p.score)}
+                          </span>
                         </div>
-                        <div className="text-sm text-ink-100 line-clamp-2">{p.name}</div>
-                        <div className="text-[10px] text-rose-300 mt-1 truncate font-mono">
-                          {p.violations.slice(0, 5).join(', ')}
+                        <p className="text-sm leading-5 text-ink-100 line-clamp-2">{p.name}</p>
+                        <p className="mt-2 text-2xs text-ink-500 tabular-nums">
+                          관심사 일치 {fmtInt(p.concern_match)}개, 선호 성분 {fmtInt(p.prefer_score)}개
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              {result.warnings.length > 0 && (
+                <section>
+                  <div className="mb-3 flex items-baseline gap-2">
+                    <h3 className="label">회피 성분이 든 제품</h3>
+                    <span className="font-mono text-2xs text-ink-500">{fmtInt(result.warnings.length)}건</span>
+                  </div>
+                  <ul className="grid gap-2 sm:grid-cols-2">
+                    {result.warnings.map((p) => (
+                      <li key={p.sku_id} className="card p-4">
+                        <div className="mb-2 flex items-center gap-3">
+                          <span className="sku-tag">{p.sku_id}</span>
+                          <span className="badge badge-bad ml-auto">위반 {fmtInt(p.violation_count)}건</span>
+                        </div>
+                        <p className="text-sm leading-5 text-ink-100 line-clamp-2">{p.name}</p>
+                        <div className="mt-2">
+                          <IdList ids={p.violations} limit={5} />
                         </div>
                       </li>
                     ))}
                   </ul>
-                </article>
+                </section>
               )}
-            </div>
-          )}
-          {!result && !loading && !error && (
-            <div className="flex-1 flex items-center justify-center text-sm text-ink-500 italic px-6 text-center">
-              좌측 페르소나를 클릭하면 매칭 결과가 표시됩니다.
-            </div>
+            </>
           )}
         </section>
 
-        {/* Right: graph */}
-        <aside className="border-l border-ink-700 bg-ink-900 p-3 min-h-[400px] xl:min-h-0">
-          {result ? (
-            <CytoscapeView subgraph={result.subgraph} />
-          ) : (
-            <div className="h-full flex items-center justify-center text-xs text-ink-500 italic">
-              그래프
-              <ChevronRight className="w-3 h-3 ml-1" />
+        <aside className="min-w-0 xl:sticky xl:top-20 xl:self-start">
+          {/* No heading before a result: the two empty-state notes then start on one line. */}
+          {result && (
+            <div className="mb-3 flex items-baseline gap-2">
+              <h2 className="label">연결 그래프</h2>
+              <span className="font-mono text-2xs text-ink-500">
+                노드 {fmtInt(result.subgraph.nodes.length)}개, 관계 {fmtInt(result.subgraph.edges.length)}개
+              </span>
             </div>
+          )}
+          {result && result.subgraph.nodes.length > 0 ? (
+            <CytoscapeView graph={result.subgraph} anchorIds={anchorIds} height={GRAPH_HEIGHT} />
+          ) : (
+            <p className="notice">
+              {result ? '이 결과에는 그래프가 없습니다' : '페르소나와 관심사, 후보 제품이 여기에 그려집니다'}
+            </p>
           )}
         </aside>
       </div>
-    </div>
+    </>
   );
 }

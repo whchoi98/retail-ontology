@@ -122,8 +122,9 @@ def opportunity_vip(
         "WHERE total_spend >= $total_floor "
         "  AND our_share <= $share_ceiling "
         "  AND external_amt > 0 "
+        "OPTIONAL MATCH (m)-[:MATCHES_PERSONA]->(per:Persona) "
         "RETURN m.member_id AS mid, m.name_ko AS name_ko, m.tier AS tier, "
-        "       m.persona_id AS pid, coalesce(m.churn_risk, 0.0) AS churn_risk, "
+        "       per.persona_id AS pid, coalesce(m.churn_risk, 0.0) AS churn_risk, "
         "       i.industry_id AS iid, i.name_ko AS iko, "
         "       our_internal AS our_spend, external_amt AS external_spend, "
         "       total_spend, our_share "
@@ -193,6 +194,10 @@ def opportunity_vip(
 # ─── Helper — persona OR-pattern filter fragment ──────────────────────────
 
 
+# A candidate's persona is read through MATCHES_PERSONA: the loader turns
+# `Member.persona_id` into that relationship and keeps no such node property
+# (one per member, so the OPTIONAL MATCH before each RETURN adds no rows).
+# tests/test_graph_contract.py holds every query here against the registry.
 def _persona_filter_fragment(persona: Optional[str], where_keyword: str = "AND") -> str:
     """Return a Cypher fragment that filters Member m by persona via the
     spine-or-narrative OR pattern (ADR-0006).
@@ -247,8 +252,9 @@ def whale_vip(
         "MATCH (m:Member {tier: 'VIP'}) "
         "WHERE coalesce(m.ltv_krw, 0) >= $floor "
         + _persona_filter_fragment(persona, "AND")
-        + "RETURN m.member_id AS mid, m.name_ko AS name_ko, m.tier AS tier, "
-        "       m.persona_id AS pid, coalesce(m.ltv_krw, 0) AS ltv, "
+        + "OPTIONAL MATCH (m)-[:MATCHES_PERSONA]->(per:Persona) "
+        "RETURN m.member_id AS mid, m.name_ko AS name_ko, m.tier AS tier, "
+        "       per.persona_id AS pid, coalesce(m.ltv_krw, 0) AS ltv, "
         "       coalesce(m.monetary_krw, 0) AS monetary, "
         "       coalesce(m.frequency, 0) AS freq, "
         "       coalesce(m.recency_days, 0) AS recency, "
@@ -348,8 +354,9 @@ def loyal_vip(
         "WHERE total_spend >= $total_floor "
         "  AND our_share >= $share_floor "
         "  AND our_internal > 0 "
+        "OPTIONAL MATCH (m)-[:MATCHES_PERSONA]->(per:Persona) "
         "RETURN m.member_id AS mid, m.name_ko AS name_ko, m.tier AS tier, "
-        "       m.persona_id AS pid, coalesce(m.churn_risk, 0.0) AS churn_risk, "
+        "       per.persona_id AS pid, coalesce(m.churn_risk, 0.0) AS churn_risk, "
         "       i.industry_id AS iid, i.name_ko AS iko, "
         "       our_internal AS our_spend, external_amt AS external_spend, "
         "       total_spend, our_share "
@@ -447,8 +454,9 @@ def cross_category_vip(
         "OPTIONAL MATCH (m)-[:MADE]->(:Transaction)-[:OF_PRODUCT]->(:Product)"
         "                  -[:IN_CATEGORY]->(:Category)<-[:OVERLAPS_WITH]-(i_our:IndustryCategory) "
         "WITH m, i, ext, collect(DISTINCT i_our.name_ko)[0] AS internal_iko "
+        "OPTIONAL MATCH (m)-[:MATCHES_PERSONA]->(per:Persona) "
         "RETURN m.member_id AS mid, m.name_ko AS name_ko, m.tier AS tier, "
-        "       m.persona_id AS pid, coalesce(m.churn_risk, 0.0) AS churn_risk, "
+        "       per.persona_id AS pid, coalesce(m.churn_risk, 0.0) AS churn_risk, "
         "       internal_iko AS internal_industry_ko, "
         "       i.industry_id AS iid, i.name_ko AS iko, "
         "       ext AS external_spend "
@@ -541,8 +549,9 @@ def trajectory_vip(
         + "WITH m, i, h0.amount_krw AS q0, h1.amount_krw AS q1, "
         "     toFloat(h1.amount_krw) / h0.amount_krw AS growth "
         "WHERE growth >= $growth_floor "
+        "OPTIONAL MATCH (m)-[:MATCHES_PERSONA]->(per:Persona) "
         "RETURN m.member_id AS mid, m.name_ko AS name_ko, m.tier AS tier, "
-        "       m.persona_id AS pid, coalesce(m.churn_risk, 0.0) AS churn_risk, "
+        "       per.persona_id AS pid, coalesce(m.churn_risk, 0.0) AS churn_risk, "
         "       i.industry_id AS iid, i.name_ko AS iko, "
         "       q0, q1, growth "
         "ORDER BY growth DESC, q1 DESC LIMIT $k",

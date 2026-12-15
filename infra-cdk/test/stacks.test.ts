@@ -186,6 +186,7 @@ describe('CDK stack synthesis', () => {
       apiEnvHas({ Name: 'DEMO_PUBLIC_MODE', Value: 'true' });
       apiEnvHas({ Name: 'REQUIRE_ORIGIN_AUTH', Value: 'true' });
       apiEnvHas({ Name: 'BEDROCK_CHAT_MODEL_ID', Value: 'global.anthropic.claude-sonnet-5-5' });
+      apiEnvHas({ Name: 'BEDROCK_CHAT_MODEL_ID_LITE', Value: 'global.anthropic.claude-haiku-5-5' });
     });
 
     test.each(['AgentCoreCodeInterpreter', 'OpsGuardrailLogRead', 'BedrockInvokeModels'])(
@@ -194,6 +195,66 @@ describe('CDK stack synthesis', () => {
           PolicyDocument: { Statement: Match.arrayWith([Match.objectLike({ Sid: sid })]) },
         });
       });
+
+    // GET /api/ops/resources: one describe call per resource, each granted on
+    // this deployment's own resources. A wildcard here would let the page's
+    // role read other projects' services and clusters in the account.
+    const ecsService = (name: string) =>
+      `arn:aws:ecs:ap-northeast-2:000000000000:service/ontology-retail-test-cluster/ontology-retail-test-${name}`;
+    const dbCluster = (name: string) =>
+      `arn:aws:rds:ap-northeast-2:000000000000:cluster:ontology-retail-test-${name}`;
+    test.each([
+      ['InfraStatusEcsServices', 'ecs:DescribeServices', [ecsService('api'), ecsService('web')]],
+      ['InfraStatusDbClusters', 'rds:DescribeDBClusters', [dbCluster('neptune'), dbCluster('aurora')]],
+    ])('API task role reads %s on the named resources only', (sid, action, resources) => {
+      Template.fromStack(compute).hasResourceProperties('AWS::IAM::Policy', {
+        PolicyDocument: {
+          Statement: Match.arrayWith([{ Sid: sid, Effect: 'Allow', Action: action, Resource: resources }]),
+        },
+      });
+    });
+
+    test('API task role reads the search collection by its name and the capacity metric', () => {
+      const policy = (statement: Record<string, unknown>) =>
+        Template.fromStack(compute).hasResourceProperties('AWS::IAM::Policy', {
+          PolicyDocument: { Statement: Match.arrayWith([statement]) },
+        });
+      // Neither action has a resource type; the collection is a condition key.
+      policy({
+        Sid: 'InfraStatusSearchCollection', Effect: 'Allow', Action: 'aoss:BatchGetCollection', Resource: '*',
+        Condition: { StringEquals: { 'aoss:collection': 'ontology-retail-test-os' } },
+      });
+      policy({ Sid: 'InfraStatusCapacityMetric', Effect: 'Allow', Action: 'cloudwatch:GetMetricData', Resource: '*' });
+    });
+
+    test('EdgeStack grants the API role this distribution, this user pool and the id parameter', () => {
+      const t = Template.fromStack(edge);
+      t.hasResourceProperties('AWS::SSM::Parameter', { Name: '/ontology-retail/test/edge/distribution-id' });
+      const policies = t.findResources('AWS::IAM::Policy', {
+        Properties: { Roles: ['ontology-retail-test-ecs-task-role-api'] },
+      });
+      const [policy] = Object.values(policies) as {
+        Properties: { PolicyDocument: { Statement: { Sid: string; Action: string; Resource: unknown }[] } };
+      }[];
+      expect(Object.keys(policies)).toHaveLength(1);
+      const statements = policy.Properties.PolicyDocument.Statement;
+      expect(statements.map((s) => [s.Sid, s.Action])).toEqual([
+        ['InfraStatusDistribution', 'cloudfront:GetDistribution'],
+        ['InfraStatusUserPool', 'cognito-idp:DescribeUserPool'],
+        ['InfraStatusDistributionIdParam', 'ssm:GetParameter'],
+      ]);
+      // Each on one resource of this stack, never '*'.
+      for (const s of statements) {
+        expect(s.Resource).not.toBe('*');
+        expect(JSON.stringify(s.Resource)).toMatch(/Distribution|UserPool/);
+      }
+    });
+
+    test('no stack lets the API list distributions (a list returns other projects origin headers)', () => {
+      for (const stack of [compute, edge]) {
+        expect(JSON.stringify(Template.fromStack(stack).toJSON())).not.toContain('cloudfront:List');
+      }
+    });
 
     test('CloudTrail stays the L1 BedrockTrail resource (ADR-0002)', () => {
       const resources = Template.fromStack(observability).toJSON().Resources;

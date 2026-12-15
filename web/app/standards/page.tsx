@@ -1,126 +1,249 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { BookOpen, FileText, Search as SearchIcon } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Search } from 'lucide-react';
 
 import * as api from '@/lib/api-client';
+import { PageHeader } from '@/components/PageHeader';
+import { fmtInt } from '@/lib/format';
+import { useLatestRequest } from '@/lib/use-latest-request';
+
+type MappingFile = { file: string; rows: number };
+
+// The API returns at most this many rows of a file (`limit`).
+const TABLE_LIMIT = 500;
+
+// Both panes end at the bottom of the viewport: 56px header + 24px padding
+// above and below. The table scrolls inside its pane so its header stays put.
+const PANE_HEIGHT = 'lg:h-[calc(100vh-6.5rem)]';
+
+/** Columns that hold an identifier or a standard code (GS1 brick, region code,
+ *  an INCI name used as the key). Their cells wear the id tag. */
+function isCodeColumn(name: string): boolean {
+  return /(_code|_id)$/.test(name) || name === 'inci_name';
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
 
 export default function StandardsPage() {
-  const [files, setFiles] = useState<{ file: string; rows: number }[]>([]);
+  const [files, setFiles] = useState<MappingFile[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [table, setTable] = useState<api.StandardsTableResponse | null>(null);
+  const [tableError, setTableError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const beginList = useLatestRequest();
+  const beginTable = useLatestRequest();
 
-  useEffect(() => {
-    api.ontologyStandards()
-      .then((r) => {
-        setFiles(r.items);
-        if (r.items.length && !selected) setSelected(r.items[0].file);
-      })
-      .catch((e) => setError(String(e)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const loadFiles = useCallback(async () => {
+    const isLatest = beginList();
+    setListError(null);
+    try {
+      const r = await api.ontologyStandards();
+      if (!isLatest()) return;
+      const items = r.items as MappingFile[];
+      setFiles(items);
+      setSelected((current) => current ?? items[0]?.file ?? null);
+    } catch (e) {
+      if (isLatest()) setListError(message(e));
+    }
+  }, [beginList]);
 
-  useEffect(() => {
-    if (!selected) return;
+  // A file picked while another is still loading replaces it: the slower
+  // response can no longer put the wrong table under the selected name.
+  const loadTable = useCallback(async (file: string) => {
+    const isLatest = beginTable();
     setTable(null);
-    api.ontologyStandardsTable(selected, 500).then(setTable).catch((e) => setError(String(e)));
-  }, [selected]);
+    setTableError(null);
+    try {
+      const t = await api.ontologyStandardsTable(file, TABLE_LIMIT);
+      if (isLatest()) setTable(t);
+    } catch (e) {
+      if (isLatest()) setTableError(message(e));
+    }
+  }, [beginTable]);
 
-  const rowsFiltered = (table?.rows ?? []).filter((r) => {
-    if (!filter.trim()) return true;
-    const f = filter.toLowerCase();
-    return Object.values(r).some((v) => (v ?? '').toLowerCase().includes(f));
-  });
+  useEffect(() => { loadFiles(); }, [loadFiles]);
+  useEffect(() => { if (selected) loadTable(selected); }, [selected, loadTable]);
+
+  const rows = useMemo(() => {
+    const all = table?.rows ?? [];
+    const needle = filter.trim().toLowerCase();
+    if (!needle) return all;
+    return all.filter((r) => Object.values(r).some((v) => (v ?? '').toLowerCase().includes(needle)));
+  }, [table, filter]);
+
+  const fileRows = files?.find((f) => f.file === selected)?.rows ?? 0;
+  const truncated = table !== null && fileRows > table.rows.length;
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="h-14 border-b border-ink-700 bg-ink-900 flex items-center px-6">
-        <div className="text-xs text-ink-400">메타 · 표준 매핑</div>
-        <span className="ml-3 text-[10px] font-mono px-1.5 py-0.5 rounded bg-accent-500/10 text-accent-300 border border-accent-500/30">
-          GS1 GPC ↔ 식약처 · INCI ↔ 한글 · FoodOn
-        </span>
-      </header>
+    <>
+      <PageHeader
+        title="표준 매핑"
+        meta="합성 데이터 생성기가 읽는 매핑 CSV, GS1 GPC와 식약처 식품유형, INCI 한글 성분명, 행정구역"
+      />
 
-      <div className="flex-1 grid xl:grid-cols-[280px_1fr] min-h-0">
-        <aside className="border-r border-ink-700 bg-ink-900 flex flex-col min-h-0">
-          <div className="p-4 border-b border-ink-700">
-            <h1 className="text-base font-bold text-ink-100 flex items-center gap-2">
-              <BookOpen className="w-4 h-4 text-accent-400" /> Standards
-            </h1>
-            <p className="text-[10px] text-ink-400 mt-1 leading-relaxed">
-              레거시 표준에서 한국 시장 어댑터로의 매핑 — 데이터 적재 시 매번 참조됨.
-            </p>
+      <div className="mx-auto w-full max-w-[1500px] px-6 py-6 grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
+        <aside className={`card flex flex-col overflow-hidden ${PANE_HEIGHT}`}>
+          <div className="flex items-baseline gap-2 border-b border-ink-700 px-4 py-3">
+            <h2 className="label">매핑 파일</h2>
+            {files && <span className="font-mono text-2xs text-ink-500">{files.length}개</span>}
           </div>
-          <ul className="flex-1 overflow-y-auto">
-            {files.length === 0 && !error && <li className="text-xs text-ink-500 italic p-4">로딩 중…</li>}
-            {files.map((f) => {
-              const active = f.file === selected;
-              return (
-                <li key={f.file}>
-                  <button onClick={() => setSelected(f.file)}
-                    className={[
-                      'w-full text-left px-4 py-2.5 border-b border-ink-700/40 transition',
-                      active ? 'bg-accent-500/10 border-l-2 border-l-accent-500' : 'hover:bg-ink-800',
-                    ].join(' ')}>
-                    <div className="flex items-center gap-2">
-                      <FileText className={`w-3.5 h-3.5 ${active ? 'text-accent-300' : 'text-ink-400'}`} />
-                      <span className={`text-xs font-medium truncate ${active ? 'text-accent-200' : 'text-ink-100'}`}>{f.file}</span>
-                    </div>
-                    <div className="text-[10px] text-ink-400 mt-0.5 ml-5">{f.rows.toLocaleString()} rows</div>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+
+          {listError && (
+            <div className="p-4">
+              <div className="notice notice-bad flex flex-col items-start gap-2" role="alert">
+                <span className="break-words">파일 목록을 불러오지 못했습니다. {listError}</span>
+                <button type="button" onClick={loadFiles} className="btn btn-sm btn-secondary">
+                  다시 시도
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!files && !listError && (
+            <p className="flex items-center gap-2 p-4 text-xs text-ink-500">
+              <span className="live-dot" aria-hidden /> 불러오는 중
+            </p>
+          )}
+
+          {files && files.length === 0 && (
+            <p className="p-4 text-xs leading-5 text-ink-500">매핑 CSV가 없습니다</p>
+          )}
+
+          {files && files.length > 0 && (
+            <ul className="min-h-0 flex-1 overflow-y-auto p-2">
+              {files.map((f) => {
+                const on = f.file === selected;
+                return (
+                  <li key={f.file}>
+                    <button
+                      type="button"
+                      onClick={() => setSelected(f.file)}
+                      aria-current={on ? 'true' : undefined}
+                      className={[
+                        'flex h-12 w-full flex-col justify-center rounded-md px-3 text-left transition-colors',
+                        on
+                          ? 'bg-ink-800 shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]'
+                          : 'hover:bg-ink-800',
+                      ].join(' ')}
+                    >
+                      <span className={`truncate font-mono text-xs ${on ? 'text-ink-100' : 'text-ink-300'}`}>
+                        {f.file}
+                      </span>
+                      <span className="font-mono text-2xs text-ink-500 tabular-nums">{fmtInt(f.rows)}행</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </aside>
 
-        <section className="flex flex-col min-h-0 overflow-y-auto">
-          {error && <div className="m-6 p-3 rounded-md bg-red-500/10 text-red-300 border border-red-500/30 text-sm">{error}</div>}
+        <section className={`flex min-h-[24rem] min-w-0 flex-col gap-4 ${PANE_HEIGHT}`}>
+          {tableError && (
+            <div className="notice notice-bad flex items-center gap-3" role="alert">
+              <span className="min-w-0 flex-1 break-words">
+                {selected} 파일을 불러오지 못했습니다. {tableError}
+              </span>
+              {selected && (
+                <button
+                  type="button"
+                  onClick={() => loadTable(selected)}
+                  className="btn btn-sm btn-secondary shrink-0"
+                >
+                  다시 시도
+                </button>
+              )}
+            </div>
+          )}
+
+          {selected && !table && !tableError && (
+            <p className="flex items-center gap-2 text-sm text-ink-500">
+              <span className="live-dot" aria-hidden /> {selected} 불러오는 중
+            </p>
+          )}
+
           {table && (
-            <div className="px-6 py-5">
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <div>
-                  <h2 className="text-base font-semibold text-ink-100 font-mono">{table.file}</h2>
-                  <p className="text-[10px] text-ink-400 mt-0.5">{table.total.toLocaleString()} rows · {table.columns.length} columns</p>
-                </div>
-                <div className="relative">
-                  <SearchIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3 h-3 text-ink-500" />
-                  <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="필터…"
-                    className="rounded bg-ink-800 border border-ink-700 text-xs pl-7 pr-3 py-1.5 text-ink-100 outline-none focus:border-accent-500 placeholder:text-ink-500" />
+            <>
+              <div className="flex min-h-8 flex-wrap items-center gap-3">
+                <h2 className="min-w-0 truncate font-mono text-sm text-ink-100">{table.file}</h2>
+                <span className="font-mono text-2xs text-ink-500 tabular-nums">
+                  {filter.trim()
+                    ? `${fmtInt(table.rows.length)}행 중 ${fmtInt(rows.length)}행`
+                    : `${fmtInt(table.rows.length)}행`}
+                  , {table.columns.length}열
+                </span>
+                <div className="relative ml-auto w-56">
+                  <Search
+                    strokeWidth={1.5}
+                    className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500"
+                    aria-hidden
+                  />
+                  <input
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                    placeholder="행 필터"
+                    aria-label="행 필터"
+                    className="field field-sm pl-8"
+                  />
                 </div>
               </div>
-              <div className="overflow-x-auto rounded-md border border-ink-700 bg-ink-800">
-                <table className="w-full text-xs">
-                  <thead className="bg-ink-900 sticky top-0 z-10">
+
+              {truncated && (
+                <p className="notice">
+                  전체 {fmtInt(fileRows)}행 중 처음 {fmtInt(table.rows.length)}행만 표시합니다
+                </p>
+              )}
+
+              <div className="card min-h-0 flex-1 overflow-auto">
+                <table className="table">
+                  <thead>
                     <tr>
                       {table.columns.map((c) => (
-                        <th key={c} className="text-left px-3 py-2 border-b border-ink-700 text-accent-300 font-mono font-semibold">{c}</th>
+                        <th
+                          key={c}
+                          // A collapsed border scrolls away from a sticky cell; the inset shadow is the hairline that stays.
+                          className="sticky top-0 z-10 bg-ink-900 font-mono shadow-[inset_0_-1px_0_theme(colors.ink.700)]"
+                        >
+                          {c}
+                        </th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {rowsFiltered.map((row, i) => (
-                      <tr key={i} className="border-b border-ink-700/40 hover:bg-ink-700/30">
-                        {table.columns.map((c) => (
-                          <td key={c} className="px-3 py-1.5 text-ink-200 truncate max-w-xs">{row[c] || '—'}</td>
-                        ))}
+                    {rows.map((row, i) => (
+                      <tr key={i} className="is-row">
+                        {table.columns.map((c) => {
+                          const value = row[c];
+                          return (
+                            <td key={c} className="max-w-xs truncate" title={value || undefined}>
+                              {!value ? (
+                                <span className="text-ink-500">-</span>
+                              ) : isCodeColumn(c) ? (
+                                <span className="sku-tag align-middle">{value}</span>
+                              ) : (
+                                value
+                              )}
+                            </td>
+                          );
+                        })}
                       </tr>
                     ))}
                   </tbody>
                 </table>
-                {rowsFiltered.length === 0 && (
-                  <div className="text-center text-xs text-ink-500 italic p-6">매칭된 row 없음</div>
+                {rows.length === 0 && (
+                  <p className="p-6 text-center text-xs text-ink-500">
+                    {table.rows.length === 0 ? '행이 없는 파일입니다' : '필터에 맞는 행이 없습니다'}
+                  </p>
                 )}
               </div>
-            </div>
-          )}
-          {!table && !error && (
-            <div className="flex-1 flex items-center justify-center text-sm text-ink-500 italic">CSV 로딩 중…</div>
+            </>
           )}
         </section>
       </div>
-    </div>
+    </>
   );
 }

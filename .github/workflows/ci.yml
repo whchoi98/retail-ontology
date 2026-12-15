@@ -23,8 +23,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: compileall (api/, data/, scripts/)
-        run: python -m compileall -q api data scripts
+      - name: compileall (api/, data/, scripts/, ontology/)
+        run: python -m compileall -q api data scripts ontology
 
   # 2) TypeScript type-check — web/ (Next.js) and infra-cdk/ (CDK).
   #    Mirrors `.claude/commands/test-all.md` step 1 + ARM64 platform pin

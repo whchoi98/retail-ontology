@@ -1,339 +1,519 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+// Operations console: read-only views of what the demo is running on
+// (api/routers/ops.py). One route, five areas; the titles are the sidebar
+// labels.
+
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import {
-  Database, ShieldCheck, Brain, Activity, ChevronRight, RefreshCcw,
-  CheckCircle2, XCircle, AlertCircle, ListTree, Wrench,
-} from 'lucide-react';
+import { RefreshCcw } from 'lucide-react';
 
 import * as api from '@/lib/api-client';
+import { DomainGlyph } from '@/components/graph/DomainGlyph';
+import { KpiStrip } from '@/components/KpiStrip';
+import { PageHeader } from '@/components/PageHeader';
+import { fmtInt, fmtPct } from '@/lib/format';
+import { domainOf } from '@/lib/ontology-meta';
+import { useLatestRequest } from '@/lib/use-latest-request';
 
-const META: Record<string, { ko: string; desc: string; icon: React.ComponentType<{ className?: string }> }> = {
-  ingest:    { ko: '데이터 적재',     desc: 'Neptune 노드/엣지 + OpenSearch 인덱스 카운트', icon: Database },
-  guardrail: { ko: '가드레일',         desc: 'Bedrock Guardrail intervention 로그 (CloudWatch)', icon: ShieldCheck },
-  memory:    { ko: '메모리 히스토리', desc: 'AgentCore Memory short/long-term 이벤트', icon: Brain },
-  eval:      { ko: '평가 결과',        desc: '30 wow query 검색 pass rate + latency', icon: Activity },
-  trace:     { ko: '도구 호출 트레이스', desc: '대화형 에이전트가 사용한 도구 호출 timeline — 최근 200개', icon: ListTree },
+const AREAS: Record<string, { title: string; meta: string }> = {
+  ingest: {
+    title: '데이터 적재',
+    meta: 'Neptune 레이블별 노드 수와 관계 유형별 엣지 수, OpenSearch Serverless 문서 수',
+  },
+  guardrail: {
+    title: '가드레일',
+    meta: 'API 서비스 CloudWatch 로그에서 guardrail, intervention, scrub 키워드로 찾은 이벤트',
+  },
+  memory: {
+    title: '메모리 히스토리',
+    meta: 'AgentCore Memory, 세션의 단기 이벤트(역할, 액터, 본문)',
+  },
+  eval: {
+    title: '평가 결과',
+    meta: '검색 질의 30개, 상위 5건에 기대 키워드가 하나라도 있으면 통과, 결과는 10분 캐시',
+  },
+  trace: {
+    title: '도구 호출 트레이스',
+    meta: '대화형 에이전트의 도구 호출 기록, API 인스턴스 메모리 버퍼(최대 200건)에서 최근 100건',
+  },
 };
 
 export default function OpsPage({ params }: { params: { area: string } }) {
-  const meta = META[params.area] ?? { ko: params.area, desc: '', icon: Activity };
-  const Icon = meta.icon;
+  const area = AREAS[params.area];
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="h-14 border-b border-ink-700 bg-ink-900 flex items-center px-6">
-        <div className="text-xs text-ink-400 flex items-center gap-2">
-          <Link href="/" className="hover:text-accent-300">홈</Link>
-          <ChevronRight className="w-3 h-3" />
-          <span>파이프라인</span>
-          <ChevronRight className="w-3 h-3" />
-          <span className="text-ink-200">{meta.ko}</span>
-        </div>
-      </header>
-      <div className="flex-1 px-8 py-8 max-w-6xl mx-auto w-full">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-md bg-ink-800 border border-ink-700 flex items-center justify-center">
-            <Icon className="w-5 h-5 text-accent-300" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold text-ink-50">{meta.ko}</h1>
-            <p className="text-sm text-ink-400">{meta.desc}</p>
-          </div>
-        </div>
+    <>
+      <PageHeader title={area?.title ?? params.area} meta={area?.meta} />
+
+      <div className="mx-auto w-full max-w-[1500px] px-6 py-6 flex flex-col gap-5">
         {params.area === 'ingest' && <IngestView />}
         {params.area === 'guardrail' && <GuardrailView />}
         {params.area === 'memory' && <MemoryView />}
         {params.area === 'eval' && <EvalView />}
         {params.area === 'trace' && <TraceView />}
-        {!META[params.area] && <p className="text-sm text-ink-400">Unknown ops area: {params.area}</p>}
+        {!area && <p className="notice">「{params.area}」 운영 화면은 없습니다</p>}
       </div>
-    </div>
+    </>
   );
 }
 
-// ─── Ingest ────────────────────────────────────────────────────────────────
+// ─── Loading ────────────────────────────────────────────────────────────────
+
+/** One read-only endpoint: latest call wins, and `retry` repeats the last call. */
+function useLoader<A extends unknown[], T>(fetcher: (...args: A) => Promise<T>) {
+  const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const begin = useLatestRequest();
+  const fetchRef = useRef(fetcher);
+  fetchRef.current = fetcher;
+  const lastArgs = useRef<A | null>(null);
+
+  const load = useCallback(async (...args: A) => {
+    lastArgs.current = args;
+    const isLatest = begin();
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await fetchRef.current(...args);
+      if (isLatest()) setData(result);
+    } catch (e) {
+      if (isLatest()) setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (isLatest()) setLoading(false);
+    }
+  }, [begin]);
+
+  const retry = useCallback(() => {
+    if (lastArgs.current) load(...lastArgs.current);
+  }, [load]);
+
+  return { data, loading, error, load, retry };
+}
+
+/** Local date and time of an event: 12-13 14:05:09. */
+function fmtStamp(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+// ─── Ingest ─────────────────────────────────────────────────────────────────
+
 function IngestView() {
-  const [data, setData] = useState<api.IngestStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  async function load() {
-    setLoading(true); setError(null);
-    try { setData(await api.opsIngest()); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, []);
-  if (loading && !data) return <p className="text-sm text-ink-400">로딩 중…</p>;
-  if (error) return <ErrorBox msg={error} />;
-  if (!data) return null;
-  const labels = Object.entries(data.neptune).filter(([k]) => !k.startsWith(':')).sort((a, b) => b[1] - a[1]);
-  const edges = Object.entries(data.neptune).filter(([k]) => k.startsWith(':')).sort((a, b) => b[1] - a[1]);
-  return (
-    <div className="space-y-5">
-      <RefreshButton onClick={load} loading={loading} />
-      <Section title="OpenSearch Serverless">
-        <div className="grid grid-cols-2 gap-3">
-          <Stat label="총 도큐먼트" value={data.opensearch_docs.toLocaleString()} />
-          <Stat label="인덱스" value={data.opensearch_index} mono />
-        </div>
-      </Section>
-      <Section title={`Neptune Nodes (${labels.length} labels)`}>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-          {labels.map(([k, v]) => <Stat key={k} label={k} value={v.toLocaleString()} />)}
-        </div>
-      </Section>
-      <Section title={`Neptune Edges (${edges.length} relationships)`}>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-          {edges.map(([k, v]) => <Stat key={k} label={k.slice(1)} value={v.toLocaleString()} mono />)}
-        </div>
-      </Section>
-    </div>
-  );
-}
+  const { data, loading, error, load, retry } = useLoader(api.opsIngest);
+  useEffect(() => { load(); }, [load]);
 
-// ─── Guardrail ─────────────────────────────────────────────────────────────
-function GuardrailView() {
-  const [data, setData] = useState<api.GuardrailResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [minutes, setMinutes] = useState(60);
-  async function load() {
-    setLoading(true); setError(null);
-    try { setData(await api.opsGuardrail(minutes, 50)); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [minutes]);
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2 mb-2">
-        <RefreshButton onClick={load} loading={loading} />
-        <select
-          value={minutes}
-          onChange={(e) => setMinutes(Number(e.target.value))}
-          className="rounded-md border border-ink-700 bg-ink-900 text-ink-100 px-3 py-1.5 text-xs"
-        >
-          {[15, 60, 360, 1440].map((m) => <option key={m} value={m}>지난 {m}분</option>)}
-        </select>
-        {data && <span className="text-xs text-ink-400">guardrail_id: <span className="font-mono text-ink-200">{data.bedrock_guardrail_id}</span></span>}
-      </div>
-      {error && <ErrorBox msg={error} />}
-      {data && data.events.length === 0 && (
-        <p className="text-sm text-ink-400 italic px-1">매칭된 가드레일 이벤트가 없습니다 (정상 동작 중).</p>
-      )}
-      {data && data.events.length > 0 && (
-        <ul className="space-y-1.5">
-          {data.events.map((e, i) => (
-            <li key={i} className="p-2.5 rounded border border-ink-700 bg-ink-800 font-mono text-xs">
-              <span className="text-ink-400 mr-2">{new Date(e.timestamp).toISOString().slice(11, 19)}</span>
-              <span className="text-ink-200 whitespace-pre-wrap break-all">{e.message}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
+  // The API returns node labels and edge types in one map; edge types are
+  // prefixed with ':'.
+  const entries = Object.entries(data?.neptune ?? {}).sort((a, b) => b[1] - a[1]);
+  const nodes = entries.filter(([k]) => !k.startsWith(':'));
+  const edges = entries.filter(([k]) => k.startsWith(':'));
+  const sum = (rows: [string, number][]) => rows.reduce((total, [, n]) => total + n, 0);
 
-// ─── Memory ────────────────────────────────────────────────────────────────
-function MemoryView() {
-  const [sid, setSid] = useState('');
-  const [data, setData] = useState<api.MemorySnapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  async function load() {
-    setLoading(true); setError(null);
-    try { setData(await api.opsMemory(sid.trim() || undefined, 30)); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, []); // initial: empty session, just shows memory_id
   return (
-    <div className="space-y-4">
+    <>
       <div className="flex items-center gap-2">
-        <input
-          value={sid} onChange={(e) => setSid(e.target.value)}
-          placeholder="session_id (예: sess_abc123…)"
-          className="flex-1 rounded-md border border-ink-700 bg-ink-900 text-ink-100 px-3 py-1.5 text-xs font-mono"
-        />
-        <button onClick={load} disabled={loading} className="px-3 py-1.5 rounded-md bg-accent-500 text-ink-950 font-semibold text-xs disabled:bg-ink-700">
-          {loading ? '로딩…' : '조회'}
-        </button>
+        <RefreshButton onClick={() => load()} loading={loading} />
       </div>
-      {error && <ErrorBox msg={error} />}
+
+      {error && <LoadError what="적재 현황을" error={error} onRetry={retry} />}
+      {!data && loading && <Loading />}
+
       {data && (
-        <Section title={`Memory: ${data.memory_id} ${data.session_id ? `· ${data.session_id}` : ''}`}>
-          {!data.session_id && (
-            <p className="text-xs text-ink-400 italic">session_id를 입력하면 short-term 이벤트(role/text/actor)가 시간 순으로 표시됩니다.</p>
-          )}
-          {data.session_id && data.events.length === 0 && (
-            <p className="text-xs text-ink-400 italic">이 세션에 아직 이벤트가 없습니다.</p>
-          )}
-          <ul className="space-y-2">
+        <>
+          <Section title="OpenSearch Serverless">
+            <KpiStrip kpis={[
+              { label: '문서 수', value: fmtInt(data.opensearch_docs) },
+              { label: '인덱스', value: data.opensearch_index },
+            ]} />
+          </Section>
+
+          <Section title="Neptune 노드" meta={`레이블 ${nodes.length}개, 합계 ${fmtInt(sum(nodes))}개`}>
+            {nodes.length === 0 ? (
+              <p className="notice">Neptune에서 노드 수를 가져오지 못했습니다. API 로그를 확인하세요.</p>
+            ) : (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+                {nodes.map(([label, count]) => (
+                  <div key={label} className="card min-w-0 px-3 py-2">
+                    <div className="flex items-center gap-2 text-2xs text-ink-500">
+                      <DomainGlyph domain={domainOf(label)} size={10} />
+                      <span className="truncate font-mono" title={label}>{label}</span>
+                    </div>
+                    <div className="mt-1 text-sm text-ink-100 tabular-nums">{fmtInt(count)}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Section>
+
+          <Section title="Neptune 엣지" meta={`관계 유형 ${edges.length}개, 합계 ${fmtInt(sum(edges))}개`}>
+            {edges.length === 0 ? (
+              <p className="notice">Neptune에서 엣지 수를 가져오지 못했습니다. API 로그를 확인하세요.</p>
+            ) : (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+                {edges.map(([type, count]) => (
+                  <div key={type} className="card min-w-0 px-3 py-2">
+                    <div className="truncate font-mono text-2xs text-ink-500" title={type.slice(1)}>
+                      {type.slice(1)}
+                    </div>
+                    <div className="mt-1 text-sm text-ink-100 tabular-nums">{fmtInt(count)}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Section>
+        </>
+      )}
+    </>
+  );
+}
+
+// ─── Guardrail ──────────────────────────────────────────────────────────────
+
+const WINDOWS: { minutes: number; label: string }[] = [
+  { minutes: 15, label: '15분' },
+  { minutes: 60, label: '1시간' },
+  { minutes: 360, label: '6시간' },
+  { minutes: 1440, label: '24시간' },
+];
+
+const GUARDRAIL_LIMIT = 50;
+
+function GuardrailView() {
+  const [minutes, setMinutes] = useState(60);
+  const { data, loading, error, load, retry } = useLoader(
+    (m: number) => api.opsGuardrail(m, GUARDRAIL_LIMIT),
+  );
+  useEffect(() => { load(minutes); }, [load, minutes]);
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-3">
+        <RefreshButton onClick={() => load(minutes)} loading={loading} />
+        <div className="seg" role="group" aria-label="조회 기간">
+          {WINDOWS.map((w) => (
+            <button
+              key={w.minutes}
+              type="button"
+              aria-pressed={minutes === w.minutes}
+              onClick={() => setMinutes(w.minutes)}
+            >
+              최근 {w.label}
+            </button>
+          ))}
+        </div>
+        {data && (
+          <span className="text-xs text-ink-500">
+            가드레일 ID <span className="font-mono text-ink-300">{data.bedrock_guardrail_id}</span>
+          </span>
+        )}
+      </div>
+
+      {error && <LoadError what="가드레일 로그를" error={error} onRetry={retry} />}
+      {!data && loading && <Loading />}
+
+      {data && data.events.length === 0 && (
+        <p className="notice">이 기간에 가드레일 키워드가 있는 로그가 없습니다</p>
+      )}
+
+      {data && data.events.length > 0 && (
+        <Section title="로그 이벤트" meta={`${data.events.length}건, 최대 ${GUARDRAIL_LIMIT}건까지 표시`}>
+          <ul className="card">
             {data.events.map((e, i) => (
-              <li key={i} className="p-3 rounded border border-ink-700 bg-ink-800">
-                <div className="flex items-center gap-2 text-[10px] font-mono text-ink-400 mb-1">
-                  <span>{e.role ?? '(role?)'}</span>
-                  <span>·</span>
-                  <span>{e.actor_id ?? '(actor?)'}</span>
-                  <span>·</span>
-                  <span>{e.event_timestamp ?? '(ts?)'}</span>
-                </div>
-                <p className="text-sm text-ink-100 whitespace-pre-wrap">{e.text ?? '(no text)'}</p>
+              <li key={i} className="flex gap-3 border-t border-ink-700 px-4 py-2 first:border-t-0">
+                <span className="shrink-0 font-mono text-2xs leading-5 text-ink-500 tabular-nums">
+                  {fmtStamp(e.timestamp)}
+                </span>
+                <span className="min-w-0 whitespace-pre-wrap break-all font-mono text-xs leading-5 text-ink-200">
+                  {e.message}
+                </span>
               </li>
             ))}
           </ul>
         </Section>
       )}
-    </div>
+    </>
   );
 }
 
-// ─── Eval ──────────────────────────────────────────────────────────────────
+// ─── Memory ─────────────────────────────────────────────────────────────────
+
+// AgentCore Memory stores the role in upper case (api/services/memory.py).
+const ROLE_LABEL: Record<string, string> = {
+  user: '사용자', assistant: '에이전트', tool: '도구', other: '기타',
+};
+
+function MemoryView() {
+  const [sid, setSid] = useState('');
+  const { data, loading, error, load, retry } = useLoader(
+    (sessionId?: string) => api.opsMemory(sessionId, 30),
+  );
+  // Without a session the API answers with the memory id alone.
+  useEffect(() => { load(undefined); }, [load]);
+
+  return (
+    <>
+      <form
+        onSubmit={(e) => { e.preventDefault(); load(sid.trim() || undefined); }}
+        className="flex gap-2"
+      >
+        <input
+          value={sid}
+          onChange={(e) => setSid(e.target.value)}
+          placeholder="세션 ID 입력"
+          aria-label="세션 ID"
+          className="field min-w-0 flex-1 font-mono"
+        />
+        <button type="submit" disabled={loading} className="btn btn-primary">조회</button>
+      </form>
+
+      {error && <LoadError what="메모리 이벤트를" error={error} onRetry={retry} />}
+      {!data && loading && <Loading />}
+
+      {data && (
+        <section>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <h2 className="label">메모리</h2>
+            <span className="font-mono text-2xs text-ink-400">{data.memory_id}</span>
+            {data.session_id && <span className="sku-tag">{data.session_id}</span>}
+            {data.session_id && (
+              <span className="font-mono text-2xs text-ink-500">이벤트 {data.events.length}건</span>
+            )}
+          </div>
+
+          {!data.session_id && (
+            <p className="notice">
+              대화형 에이전트 화면에서 만든 세션의 ID를 입력하면 그 세션에 저장된 단기 이벤트를 보여 줍니다.
+              세션 ID는{' '}
+              <Link href="/ops/trace" className="text-accent-400 hover:text-accent-200">도구 호출 트레이스</Link>
+              에서 확인할 수 있습니다.
+            </p>
+          )}
+          {data.session_id && data.events.length === 0 && (
+            <p className="notice">이 세션에 저장된 이벤트가 없습니다</p>
+          )}
+
+          {data.events.length > 0 && (
+            <ul className="card">
+              {data.events.map((e, i) => (
+                <li key={i} className="border-t border-ink-700 px-4 py-3 first:border-t-0">
+                  <div className="mb-1 flex flex-wrap items-center gap-2 text-2xs text-ink-500">
+                    <span className="tag">{e.role ? ROLE_LABEL[e.role.toLowerCase()] ?? e.role : '-'}</span>
+                    <span className="font-mono">{e.actor_id ?? '-'}</span>
+                    <span className="font-mono">{e.event_timestamp || '-'}</span>
+                  </div>
+                  <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ink-100">
+                    {e.text ?? <span className="text-ink-500">본문 없음</span>}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+
+// ─── Eval ───────────────────────────────────────────────────────────────────
+
 function EvalView() {
-  const [data, setData] = useState<api.EvalResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  async function load(run = false) {
-    setLoading(true); setError(null);
-    try { setData(await api.opsEval(run)); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setLoading(false); }
-  }
-  useEffect(() => { load(false); }, []);
-  if (loading && !data) return <p className="text-sm text-ink-400">로딩 중… (라이브 실행은 30s+ 소요)</p>;
-  if (error) return <ErrorBox msg={error} />;
-  if (!data) return null;
-  const passPct = (data.pass_rate * 100).toFixed(0);
+  const { data, loading, error, load, retry } = useLoader((run: boolean) => api.opsEval(run));
+  useEffect(() => { load(false); }, [load]);
+
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <button onClick={() => load(false)} disabled={loading}
-          className="px-3 py-1.5 rounded-md border border-ink-700 text-ink-200 text-xs disabled:opacity-50 hover:bg-ink-800">
-          <RefreshCcw className="w-3 h-3 inline mr-1.5" /> 캐시
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <RefreshButton onClick={() => load(false)} loading={loading} />
+        <button type="button" onClick={() => load(true)} disabled={loading} className="btn btn-sm btn-primary">
+          지금 다시 실행
         </button>
-        <button onClick={() => load(true)} disabled={loading}
-          className="px-3 py-1.5 rounded-md bg-accent-500 text-ink-950 text-xs font-semibold disabled:bg-ink-700">
-          {loading ? '실행 중…' : '라이브 실행 (30 쿼리)'}
-        </button>
-        <span className="text-xs text-ink-400">cached at {new Date(data.cached_at_unix * 1000).toLocaleTimeString()}</span>
+        {loading ? (
+          <span className="flex items-center gap-2 text-xs text-ink-400">
+            <span className="live-dot" aria-hidden />
+            캐시가 없거나 다시 실행하면 질의를 모두 검색하므로 30초 이상 걸릴 수 있습니다
+          </span>
+        ) : data && (
+          <span className="font-mono text-2xs text-ink-500">집계 시각 {fmtStamp(data.cached_at_unix * 1000)}</span>
+        )}
       </div>
-      <div className="grid grid-cols-3 gap-3">
-        <Stat label="Pass Rate" value={`${passPct}%`} />
-        <Stat label="Passes" value={`${data.passes} / ${data.total}`} />
-        <Stat label="Avg Latency" value={`${data.avg_latency_ms}ms`} mono />
-      </div>
-      <Section title="30 Wow Queries">
-        <ul className="space-y-1.5 text-xs">
-          {data.rows.map((r, i) => (
-            <li key={i} className="flex items-center gap-2 px-2.5 py-1.5 rounded border border-ink-700 bg-ink-800">
-              {r.error
-                ? <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                : r.passed
-                  ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  : <XCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
-              <span className="flex-1 text-ink-100 truncate">{r.q}</span>
-              <span className="text-[10px] font-mono text-ink-400">hits {r.hit_count}</span>
-              <span className="text-[10px] font-mono text-ink-400">{r.latency_ms}ms</span>
-            </li>
-          ))}
-        </ul>
-      </Section>
-    </div>
+
+      {error && <LoadError what="평가 결과를" error={error} onRetry={retry} />}
+
+      {data && (
+        <>
+          <KpiStrip kpis={[
+            { label: '통과율', value: fmtPct(data.pass_rate, 0), delta: `${data.total}개 중 ${data.passes}개 통과` },
+            { label: '통과한 질의', value: `${fmtInt(data.passes)}개`, delta: `전체 ${fmtInt(data.total)}개` },
+            { label: '평균 응답 시간', value: `${fmtInt(data.avg_latency_ms)}ms`, delta: '질의 1건의 검색 시간' },
+          ]} />
+
+          <section className="card overflow-hidden">
+            <div className="flex h-10 items-center gap-2 border-b border-ink-700 px-4">
+              <h2 className="label">검색 질의</h2>
+              <span className="font-mono text-2xs text-ink-500">{data.rows.length}개</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>결과</th>
+                    <th>질의</th>
+                    <th>기대 키워드</th>
+                    <th className="num">검색 결과</th>
+                    <th className="num">응답 시간</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.rows.map((r) => (
+                    <tr key={r.q} className="is-row">
+                      <td>
+                        {r.error
+                          ? <span className="badge badge-warn">오류</span>
+                          : r.passed
+                            ? <span className="badge badge-ok">통과</span>
+                            : <span className="badge badge-bad">실패</span>}
+                      </td>
+                      <td>
+                        <div>{r.q}</div>
+                        {r.error && (
+                          <div className="mt-1 max-w-xl truncate text-2xs text-ink-500" title={r.error}>{r.error}</div>
+                        )}
+                      </td>
+                      <td><span className="text-ink-400">{r.keywords.join(', ')}</span></td>
+                      <td className="num tabular-nums"><span className="text-ink-300">{fmtInt(r.hit_count)}건</span></td>
+                      <td className="num tabular-nums"><span className="text-ink-300">{fmtInt(r.latency_ms)}ms</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+    </>
   );
 }
 
+// ─── Trace ──────────────────────────────────────────────────────────────────
 
-// ─── Trace ─────────────────────────────────────────────────────────────────
+const TRACE_LIMIT = 100;
+
 function TraceView() {
-  const [data, setData] = useState<api.TraceResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const { data, loading, error, load, retry } = useLoader(() => api.opsTrace(TRACE_LIMIT));
   const [filter, setFilter] = useState('');
-  async function load() {
-    setLoading(true); setError(null);
-    try { setData(await api.opsTrace(100)); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, []);
-  if (loading && !data) return <p className="text-sm text-ink-400">로딩 중…</p>;
-  if (error) return <ErrorBox msg={error} />;
-  if (!data) return null;
-  const filtered = data.events.filter((e) =>
-    !filter ||
-    e.tool.toLowerCase().includes(filter.toLowerCase()) ||
-    e.session_id.includes(filter) ||
-    e.actor_id.includes(filter)
-  );
+  useEffect(() => { load(); }, [load]);
+
+  const needle = filter.trim().toLowerCase();
+  const events = data?.events ?? [];
+  const shown = needle
+    ? events.filter((e) =>
+        e.tool.toLowerCase().includes(needle) ||
+        e.session_id.toLowerCase().includes(needle) ||
+        e.actor_id.toLowerCase().includes(needle))
+    : events;
+
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <RefreshButton onClick={load} loading={loading} />
+    <>
+      <div className="flex flex-wrap items-center gap-3">
+        <RefreshButton onClick={() => load()} loading={loading} />
         <input
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          placeholder="도구명 / 세션 / 액터 필터"
-          className="rounded bg-ink-800 border border-ink-700 px-3 py-1.5 text-xs text-ink-100 outline-none focus:border-accent-500 placeholder:text-ink-500 flex-1 max-w-xs"
+          placeholder="도구, 세션, 액터로 걸러 보기"
+          aria-label="트레이스 필터"
+          className="field field-sm w-64"
         />
-        <span className="text-xs text-ink-400 ml-auto">
-          {filtered.length} / {data.total} 이벤트
-        </span>
+        {data && (
+          <span className="ml-auto font-mono text-2xs text-ink-500">
+            {needle ? `${fmtInt(data.total)}건 중 ${fmtInt(shown.length)}건` : `${fmtInt(data.total)}건`}
+          </span>
+        )}
       </div>
-      {data.events.length === 0 && (
-        <div className="p-4 rounded border border-dashed border-ink-700 text-xs text-ink-500 italic text-center">
-          트레이스가 없습니다 — /chat에서 메시지를 보내면 도구 호출이 여기에 기록됩니다.
-        </div>
+
+      <p className="text-xs leading-5 text-ink-500">
+        요청이 도달한 API 인스턴스의 기록만 보이므로 새로고침하면 목록이 달라질 수 있습니다. 인스턴스가 재시작하면 기록은 지워집니다.
+      </p>
+
+      {error && <LoadError what="트레이스를" error={error} onRetry={retry} />}
+      {!data && loading && <Loading />}
+
+      {data && events.length === 0 && (
+        <p className="notice">
+          기록된 도구 호출이 없습니다.{' '}
+          <Link href="/chat" className="text-accent-400 hover:text-accent-200">대화형 에이전트</Link>
+          에 질문하면 호출한 도구가 여기에 쌓입니다.
+        </p>
       )}
-      <ul className="space-y-2">
-        {filtered.map((e, i) => (
-          <li key={i} className="p-3 rounded border border-ink-700 bg-ink-800">
-            <div className="flex items-center gap-2 mb-2 flex-wrap">
-              <Wrench className="w-3.5 h-3.5 text-accent-300 shrink-0" />
-              <span className="font-mono text-xs font-semibold text-accent-200">{e.tool}</span>
-              <span className="text-[10px] font-mono text-ink-500">@ {new Date(e.ts * 1000).toLocaleTimeString()}</span>
-              <span className="ml-auto text-[10px] font-mono text-ink-400 truncate max-w-[180px]">
-                session: {e.session_id.slice(-8) || '—'}
-              </span>
-              <span className="text-[10px] font-mono text-orange-300 truncate max-w-[120px]">
-                actor: {e.actor_id}
-              </span>
-            </div>
-            <pre className="text-[10px] text-ink-300 overflow-x-auto whitespace-pre-wrap break-all leading-snug font-mono">
-              {JSON.stringify(e.input, null, 2)}
-            </pre>
-          </li>
-        ))}
-      </ul>
-    </div>
+      {data && events.length > 0 && shown.length === 0 && (
+        <p className="notice">필터에 맞는 호출이 없습니다</p>
+      )}
+
+      {shown.length > 0 && (
+        <ul className="card">
+          {shown.map((e, i) => (
+            <li key={`${e.ts}-${i}`} className="border-t border-ink-700 px-4 py-3 first:border-t-0">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-mono text-xs text-ink-100">{e.tool}</span>
+                <span className="font-mono text-2xs text-ink-500 tabular-nums">{fmtStamp(e.ts * 1000)}</span>
+                <span className="ml-auto flex min-w-0 items-center gap-2">
+                  {e.session_id && <span className="sku-tag" title={e.session_id}>{e.session_id}</span>}
+                  <span className="text-2xs text-ink-500">
+                    액터 <span className="font-mono text-ink-400">{e.actor_id}</span>
+                  </span>
+                </span>
+              </div>
+              <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all font-mono text-2xs leading-4 text-ink-400">
+                {JSON.stringify(e.input, null, 2)}
+              </pre>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 
-// ─── shared bits ───────────────────────────────────────────────────────────
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+// ─── Shared pieces ──────────────────────────────────────────────────────────
+
+function Section({ title, meta, children }: { title: string; meta?: string; children: React.ReactNode }) {
   return (
     <section>
-      <h2 className="text-xs uppercase tracking-wider text-ink-400 font-semibold mb-2">{title}</h2>
+      <div className="mb-2 flex items-baseline gap-2">
+        <h2 className="label">{title}</h2>
+        {meta && <span className="font-mono text-2xs text-ink-500">{meta}</span>}
+      </div>
       {children}
     </section>
   );
 }
-function Stat({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+
+function Loading() {
   return (
-    <div className="px-3 py-2.5 rounded-md border border-ink-700 bg-ink-800">
-      <div className="text-[10px] text-ink-400 font-mono">{label}</div>
-      <div className={`text-sm text-ink-100 ${mono ? 'font-mono' : 'font-semibold'} truncate`}>{value}</div>
+    <p className="flex items-center gap-2 text-sm text-ink-400">
+      <span className="live-dot" aria-hidden /> 불러오는 중
+    </p>
+  );
+}
+
+function LoadError({ what, error, onRetry }: { what: string; error: string; onRetry: () => void }) {
+  return (
+    <div className="notice notice-bad flex items-center gap-3" role="alert">
+      <span className="min-w-0 flex-1 break-words">{what} 불러오지 못했습니다. {error}</span>
+      <button type="button" onClick={onRetry} className="btn btn-sm btn-secondary shrink-0">
+        다시 시도
+      </button>
     </div>
   );
 }
-function ErrorBox({ msg }: { msg: string }) {
-  return <div className="p-3 rounded-md bg-red-500/10 text-red-300 border border-red-500/30 text-sm">{msg}</div>;
-}
+
 function RefreshButton({ onClick, loading }: { onClick: () => void; loading: boolean }) {
   return (
-    <button onClick={onClick} disabled={loading} className="px-3 py-1.5 rounded-md border border-ink-700 text-ink-200 text-xs hover:bg-ink-800 disabled:opacity-50">
-      <RefreshCcw className="w-3 h-3 inline mr-1.5" /> {loading ? '로딩…' : '새로고침'}
+    <button type="button" onClick={onClick} disabled={loading} aria-busy={loading} className="btn btn-sm btn-secondary">
+      {/* The dot is the only sign of a reload when data is already on screen. */}
+      {loading ? <span className="live-dot" aria-hidden /> : <RefreshCcw strokeWidth={1.5} aria-hidden />}
+      새로고침
     </button>
   );
 }

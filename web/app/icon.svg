@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The sidebar mark (three linked nodes) on the graphite of the chrome, so
+       it reads on a light and on a dark tab strip. Keep in step with Mark()
+       in components/Sidebar.tsx. -->
+  <rect width="32" height="32" rx="7" fill="#19191b"/>
+  <g transform="translate(6 6)">
+    <path d="M6 6.5 14 4.5M6 7.5l5.5 7M14.5 6l-2 8" stroke="#ededed" stroke-width="1.25" stroke-linecap="round" fill="none"/>
+    <circle cx="4.5" cy="7" r="2.5" fill="#ededed"/>
+    <circle cx="15.5" cy="4" r="2" fill="#ededed"/>
+    <circle cx="12" cy="15.5" r="2.5" fill="#ededed"/>
+  </g>
+</svg>

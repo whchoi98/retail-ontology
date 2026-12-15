@@ -66,13 +66,14 @@ Thirteen wow scenarios (A–M) span semantic search, conversational agent with m
 
 ### AI & Memory
 
-- **Bedrock Sonnet 5.5** — chat and insights (project decision: never Haiku Lite).
+- **Bedrock Sonnet 5.5** — chat, insights and every other Converse call (`BEDROCK_CHAT_MODEL_ID`).
+- **Bedrock Haiku 5.5** — lite tier (`BEDROCK_CHAT_MODEL_ID_LITE`), used only as the generation model of the Knowledge Base `RetrieveAndGenerate` helper. Was Haiku 4.5 until 2026-12-13.
 - **Bedrock Cohere embed-v4** — query and document embeddings.
-- **Bedrock Cohere rerank-v3** — cross-region inference profile, optional with RRF fallback.
+- **Reranker** — `cohere.rerank-v3` is not offered in ap-northeast-2, so search returns RRF order and says so in `ranked_by`. The rerank step runs only when `BEDROCK_RERANKER_INFERENCE_PROFILE_ARN` resolves.
 - **Bedrock Knowledge Base** (`<knowledge-base-id>`) — managed RAG retrieval over `raw-docs`.
-- **Bedrock Guardrails** (`<guardrail-id>`) — input/output PII scrub for chat and insights.
+- **Bedrock Guardrails** (`<guardrail-id>`) — PII scrub on the chat message and answer, the search query and the CQ suggestion question. The insights route calls no guardrail.
 - **AgentCore Memory** (`ontology_retail_dev_memory-<suffix>`) — short-term session events + long-term user-namespaced facts, 7-day TTL.
-- **AgentCore Code Interpreter** — Firecracker microVM for matplotlib chart rendering with bundled NanumGothic font.
+- **AgentCore Code Interpreter** — Firecracker microVM for matplotlib chart rendering with bundled NanumGothic font. The wrapper is `api/services/code_interpreter.py`; no route calls it today.
 
 ### Observability & Safety
 
@@ -149,7 +150,8 @@ User → CloudFront (auth) → ALB → API → (Neptune + OpenSearch + Bedrock +
 - **CloudTrail via L1 CfnTrail** — CDK 2.150 L2 `cloudtrail.Trail` emits empty `EventSelectors`. Workaround documented in [ADR-0002](decisions/0002-cloudtrail-via-cfntrail-with-manual-bucket-policy.md).
 - **Cognito UserPoolClient CDK-only authoring** — `update-user-pool-client` has PUT semantics; drive every config change through `cdk deploy edge`. See [ADR-0004](decisions/0004-cognito-user-pool-client-cdk-driven.md).
 - **Root-path Cognito gate + explicit logout endpoint** — `PUBLIC_PATHS` does NOT include `/`; anonymous viewers are 302'd to Cognito immediately rather than racing the SPA shell. `/api/auth/logout` clears all three token cookies and bounces to the Cognito Hosted UI logout. See [ADR-0012](decisions/0012-lambda-edge-root-gate-and-logout.md).
-- **Sonnet 5.5 only** — chat and insights both use Sonnet 5.5 (env `BEDROCK_CHAT_MODEL_ID`). Haiku Lite was tested and rejected for analytical voice quality.
+- **Claude 5.5 only** — chat and insights use Sonnet 5.5 (env `BEDROCK_CHAT_MODEL_ID`); a lite model was tested and rejected there for analytical voice quality. The lite tier (`BEDROCK_CHAT_MODEL_ID_LITE`, Haiku 5.5) is limited to Knowledge Base generation. `tests/test_bedrock_contract.py` fails on any other Claude model id. See [ADR-0017](decisions/0017-haiku-5-5-lite-tier.md).
+- **One design system for the web** — graphite neutrals, one accent, hue reserved for the knowledge graph and the Korea map; `web/lib/ontology-meta.ts` is the single web registry of classes, domains and relations. See [ADR-0018](decisions/0018-web-design-system-and-ontology-registry.md) and [web/CLAUDE.md](../web/CLAUDE.md).
 
 ## Operations
 
@@ -221,13 +223,14 @@ User → CloudFront (auth) → ALB → API → (Neptune + OpenSearch + Bedrock +
 
 ### AI & Memory
 
-- **Bedrock Sonnet 5.5** — 채팅·인사이트 (프로젝트 결정: Haiku Lite 사용 안 함).
+- **Bedrock Sonnet 5.5** — 채팅, 인사이트와 그 밖의 모든 Converse 호출 (`BEDROCK_CHAT_MODEL_ID`).
+- **Bedrock Haiku 5.5** — lite 등급 (`BEDROCK_CHAT_MODEL_ID_LITE`). Knowledge Base `RetrieveAndGenerate` 도우미의 생성 모델로만 씁니다. 2026-12-13까지는 Haiku 4.5였습니다.
 - **Bedrock Cohere embed-v4** — 쿼리·문서 임베딩.
-- **Bedrock Cohere rerank-v3** — cross-region inference profile, 실패 시 RRF 순위로 fallback.
+- **Reranker** — `cohere.rerank-v3`는 ap-northeast-2에서 제공되지 않아 검색은 RRF 순위를 반환하고 응답의 `ranked_by`로 이를 알립니다. `BEDROCK_RERANKER_INFERENCE_PROFILE_ARN`이 유효할 때만 재순위화 단계를 실행합니다.
 - **Bedrock Knowledge Base** (`<knowledge-base-id>`) — `raw-docs` 위 매니지드 RAG 검색.
-- **Bedrock Guardrails** (`<guardrail-id>`) — 채팅·인사이트 입출력 PII 스크럽.
+- **Bedrock Guardrails** (`<guardrail-id>`) — 채팅 메시지와 답변, 검색 질의, 역량 질문 제안의 질문에 PII 스크럽을 적용합니다. 인사이트 경로는 가드레일을 호출하지 않습니다.
 - **AgentCore Memory** (`ontology_retail_dev_memory-<suffix>`) — short-term 세션 이벤트 + long-term 사용자별 사실, 7일 TTL.
-- **AgentCore Code Interpreter** — matplotlib 차트 렌더링용 Firecracker microVM, 번들된 NanumGothic 폰트.
+- **AgentCore Code Interpreter** — matplotlib 차트 렌더링용 Firecracker microVM, 번들된 NanumGothic 폰트. 래퍼는 `api/services/code_interpreter.py`이고 현재 이를 호출하는 경로는 없습니다.
 
 ### Observability & Safety
 
@@ -301,7 +304,8 @@ User → CloudFront (auth) → ALB → API → (Neptune + OpenSearch + Bedrock +
 - **SHA-pinned 태스크 정의** — `:latest` mutability가 ECS 배포에서 문제를 일으키므로 새 태스크 정의 revision마다 SHA 태그를 명시 — 결정적 롤아웃.
 - **하드코딩된 Cognito ID를 가진 Lambda@Edge inline 코드** — Lambda@Edge는 SSM/Secrets에 접근할 수 없어 사용자 풀/클라이언트 ID를 synth 시점에 baked in. CDK가 `UserPoolId` / `UserPoolClientId` / `UserPoolDomain`을 drift 감지용으로 출력합니다 (ADR-0003 참조).
 - **AgentCore Memory CDK gotchas** — AwsCustomResource v3 explicit form + fromStatements + underscore-only names 사용 (`agentcore_gotchas.md`에 기록).
-- **Sonnet 5.5만 사용** — 채팅·인사이트 모두 Sonnet 5.5 (env `BEDROCK_CHAT_MODEL_ID`). Haiku Lite는 분석 어조 품질 문제로 기각.
+- **Claude 5.5만 사용** — 채팅과 인사이트는 Sonnet 5.5 (env `BEDROCK_CHAT_MODEL_ID`)를 씁니다. 이 경로에서 lite 모델은 분석 어조 품질 문제로 기각했습니다. lite 등급(`BEDROCK_CHAT_MODEL_ID_LITE`, Haiku 5.5)은 Knowledge Base 생성에만 씁니다. `tests/test_bedrock_contract.py`가 다른 Claude 모델 ID를 발견하면 실패합니다. [ADR-0017](decisions/0017-haiku-5-5-lite-tier.md) 참조.
+- **웹 디자인 시스템 하나** — 무채색 graphite 단계와 강조색 하나를 쓰고, 색상은 지식 그래프와 한국 지도에만 씁니다. 클래스, 도메인, 관계의 웹 등록 위치는 `web/lib/ontology-meta.ts` 하나입니다. [ADR-0018](decisions/0018-web-design-system-and-ontology-registry.md)과 [web/CLAUDE.md](../web/CLAUDE.md) 참조.
 - **루트 경로 Cognito 게이트 + 명시적 logout 엔드포인트** — `PUBLIC_PATHS`에 `/`가 포함되지 않아 미인증 viewer는 SPA 셸을 받지 않고 즉시 Cognito 302를 받습니다. `/api/auth/logout`이 3종 토큰 쿠키를 모두 지우고 Cognito Hosted UI 로그아웃으로 바운스. [ADR-0012](decisions/0012-lambda-edge-root-gate-and-logout.md) 참조.
 
 > `docs/decisions/`에 ADR-0001 ~ 0013까지 13개의 결정이 Context/Decision/Alternatives/Consequences 형식으로 정리되어 있습니다 — Bedrock·AgentCore·CloudTrail·Lambda@Edge·Cognito·페르소나 spine·멤버십·VIP·codegraph·사이드바 로고 등 영역별로 묶여 있습니다.

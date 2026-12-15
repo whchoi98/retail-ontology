@@ -48,11 +48,15 @@ Sync hybrid search with subgraph.
 { "q": "임산부도 안전한 비건 토너", "top_k": 10, "persona": "p_001", "include_subgraph": true }
 ```
 
-Response: `{ hits: SearchHit[], subgraph: Subgraph, query_echo: string }`.
+Response: `{ hits: SearchHit[], subgraph: Subgraph, query_echo: string, ranked_by: "rrf" | "rerank" }`.
+
+`ranked_by` says which order `hits` are in. It is `rerank` only when the Bedrock reranker call succeeded; `cohere.rerank-v3` does not exist in ap-northeast-2, so the deployed demo always returns `rrf`. `q` is 1–500 characters.
+
+`subgraph` is the one-hop neighbourhood of the top five hits (`_SUBGRAPH_HOPS = 1` in `api/routers/search.py`). Two hops reached about a thousand nodes on the demo data, through shared categories and concerns. Node ids are Neptune ids; the page finds the hit nodes by `sku_id` and draws only their links to brand, category, ingredient, nutrient, concern, trend and channel nodes.
 
 ### `POST /api/search/stream` (Scenario A)
 
-Same input as `/api/search`. Returns SSE with phase events (`guardrail`, `embed`, `knn`, `bm25`, `rrf`, `rerank`, `subgraph`) followed by a `result` event with the full payload.
+Same input as `/api/search`. Returns SSE with phase events (`guardrail`, `embed`, `knn`, `bm25`, `rrf`, `subgraph`) followed by a `result` event with the full payload, including `ranked_by`. A `rerank` phase is emitted only when the reranker was applied.
 
 ### `POST /api/chat` (Scenario B)
 
@@ -68,11 +72,11 @@ Returns SSE with `log` (tool calls), `delta` (token text), and `stop` (final ass
 { "q": "지난 4주간 20대 여성에게 검색 빈도가 급증한 성분 Top10", "period_days": 28 }
 ```
 
-Response: `{ answer_ko: string, chart_spec: ChartSpec, drill_down_subgraph: Subgraph, chart_image_base64: string|null }`.
+Response: `{ answer_ko: string, chart_spec: ChartSpec, drill_down_subgraph: Subgraph }`. `chart_spec.data` is the trend-to-ingredient count the page draws as a bar list; `drill_down_subgraph` is always empty. `q` is 1–500 characters.
 
 ### `POST /api/insights/stream` (Scenario C)
 
-Same input as `/api/insights`. Returns SSE with phase events (`neptune-agg`, `llm-start`, `llm-done`, `code-interpreter`, `drilldown`), `delta` events for the Sonnet token stream of `answer_ko`, and a `final` event with chart + subgraph.
+Same input as `/api/insights`. Returns SSE with two phase events (`neptune`, `bedrock`), `delta` events for the Sonnet 5.5 token stream of `answer_ko`, and a `result` event with the full payload. The Code Interpreter is not called on this path.
 
 ### `POST /api/persona-match` (Scenario D)
 
@@ -82,13 +86,19 @@ Same input as `/api/insights`. Returns SSE with phase events (`neptune-agg`, `ll
 
 Returns weighted SKU recommendations with HAS_CONCERN traversal explanations.
 
-### `POST /api/safety/check` (Scenario E)
+### `POST /api/safety-check` (Scenario E)
 
 ```json
 { "profile_id": "pregnant", "q": "토너", "domain": "beauty", "top_k": 10 }
 ```
 
-Returns SKU list with safety classification (`safe`, `caution`, `avoid`) and ingredient hits.
+Response: `{ profile_id, profile_label, profile_desc, domain, matched_concerns, safe: SafetyProductHit[], violating: SafetyProductHit[], summary_ko, subgraph }`. A product is `violating` when it has an ingredient that a matched concern avoids (`violations` lists the ingredient ids); otherwise it is `safe`. `profile_id` is optional: without it the profile is picked from `q` by keyword, then by the model. `q` is at most 400 characters, `top_k` 1–40.
+
+`subgraph` holds the matched concerns, the listed products and the violating ingredients, with `TARGETS_CONCERN` (product to concern), `HAS_INGREDIENT` (product to violating ingredient) and `AVOIDS_INGREDIENT` (concern to ingredient) edges built from the rows the two queries already return.
+
+### `GET /api/safety/profiles` (Scenario E)
+
+`{ items: [{ id, label, desc }] }` — the profile buttons of the page.
 
 ### `POST /api/substitute` (Scenario F)
 
@@ -104,7 +114,7 @@ Returns same-category cross-brand alternatives with price delta.
 { "q": "시카 진정 크림", "persona": "p_001", "top_k": 3 }
 ```
 
-Returns top-K candidates each with a four-channel (CU / 이마트 / 올리브영 / 마컬) price/discount/stock matrix and persona-channel best-of recommendation.
+Returns top-K candidates each with a four-channel (CU / 이마트 / 올리브영 / 마컬) price/discount/stock matrix and persona-channel best-of recommendation. `q` is 1–500 characters (422 otherwise).
 
 ### Scenario H · Logistics Network
 
@@ -272,7 +282,15 @@ Returns a single object's full properties + 1-hop subgraph (capped at 60 neighbo
 
 ### `GET /api/ontology/schema`
 
-Returns 12 core classes with Korean labels, color codes, relations, and live Neptune node/edge counts. Drives the `/schema` ER diagram.
+Returns the 25 classes as `{label, ko, domain}` (`domain` is one of `catalog`, `standards`, `shopper`, `membership`, `logistics`), the 40 relations, live Neptune node/edge counts and the applied standards. Colours and node shapes are not in the response: the web derives them from the domain in `web/lib/ontology-meta.ts`. The `/schema` page draws its graph from that registry and uses this endpoint for the live counts, falling back to the dataset counts when it fails.
+
+### `GET /api/ontology/properties`
+
+The declared schema: `ontology/registry.py` joined with `data/schemas.py`. It reads no database.
+
+- `class_count`, `property_count`, `relation_type_count`, `relation_count`, `entry_count`
+- `classes[]`: `label`, `ko`, `domain`, `entry`, `loaded` (false: declared, the loader writes no node), `key`, `name_field`, `source`, `fields[]` — `name`, `type`, `values` (an enumerated field), `required`, `default`, `identifier`, `storage` (`node`, `node_joined`, `edge`, `dropped`), `added_by_loader`, `note`, `refs[]` (`rel`, `target`, `outgoing`, `loaded`)
+- `relations[]`: `rel`, `sources`, `targets`, `props`, `loaded`, `pairs[]` — `source`, `target`, and either `record` + `field` (the field that holds the other end's id) or `derived` (how the loader makes it)
 
 ### `GET /api/ontology/standards`
 
@@ -286,7 +304,87 @@ Returns columns + rows of the given CSV for the table browser.
 
 Coverage report — runs four checks (INCI, FoodOn, GS1↔KFDA, Channel-loader) and returns per-check `expected/covered/missing/severity` payload.
 
+## Definitions (ADR-0019)
+
+Competency questions and metrics are stored documents; rules are code. Every query here runs through the read-only gateway (`api/services/cypher_guard.py`): at most 100 rows and 32 kB.
+
+Shared answers: `404 {detail: {message}}`; `422 {detail: {problems: [...]}}` when a definition is not a plain read, names something the ontology does not declare, or breaks a workflow rule; `409 {detail: {message, current_version}}` when someone else saved first; `403 {detail: {message}}` when the caller does not own the definition; `503 {detail: {message}}` when the document store stopped answering (nothing was written). List responses carry `store: "postgres" | "memory"`; a memory store is per task and lost on restart.
+
+`check` on a metric, a competency question and a suggestion is the static registry check: `ok`, `empty`, `read_only`, `blocked_clause`, `labels`, `rels`, `params`, `unknown_labels`, `unknown_rels`, `bad_patterns`, `unknown_props`, `unknown_rel_props`, `not_loaded`.
+
+### `GET /api/metrics`
+
+`{metrics, count, store}`. A metric: `id`, `name`, `description`, `unit`, `cypher`, `params[]` (`name`, `type` of `string | integer | number`, `required`, `default`, `description`, `example`), `keywords`, `version`, `owner`, `builtin`, `created_at`, `updated_at`, `check`.
+
+### `POST /api/metrics`
+
+Body: `id` (`^[a-z][a-z0-9_]{2,47}$`), `name` (1–80), `description` (≤500), `unit` (≤40), `cypher` (1–4000), `params` (≤8), `keywords` (≤12, each ≤40). 201 with the stored metric. The declared params must be exactly the `$params` the query uses.
+
+### `POST /api/metrics/validate`
+
+Same body without `id`. `{ok, problems, check}`; nothing is stored.
+
+### `GET | PUT | DELETE /api/metrics/{metric_id}`
+
+`PUT` takes the body of `POST` without `id`, plus `version` (the version the edit started from). `DELETE` answers `{deleted: true}`; a built-in metric cannot be deleted.
+
+### `POST /api/metrics/{metric_id}/run`
+
+Body: `{params: {name: value}}` (≤8). Returns `metric_id`, `name`, `unit`, `version`, `params` (as bound), `columns`, `rows`, `row_count`, `status`. `status` is `ok` (plus `truncated`, `latency_ms`), `graph_unavailable` (plus `note`; no figure was computed) or `query_error` (plus `error`). A missing or mistyped parameter is a 422.
+
+### `GET /api/cq`
+
+`{cqs, count, store}`. A competency question: `id` (`CQ-NNNN`), `question`, `role` (`md | marketing | logistics | safety | data`), `cypher`, `params`, `expectation` (`kind` of `min_rows | max_rows | contains`, `value`, `text`), `gaps`, `status` (`draft | review | approved | retired`), `version`, `owner`, `builtin`, `comments[]`, `runs[]` (newest first, at most 20), `last_run`, `check`.
+
+### `POST /api/cq`
+
+Body: `question` (1–500), `role`, `cypher` (≤4000, may be empty), `params` (≤8), `expectation`, `gaps` (≤12, each ≤80). 201; the id is allocated by the API.
+
+### `POST /api/cq/suggest`
+
+Body: `{question (1–500), role}`. Returns `source` (`model` or `rules`), `guardrail_blocked`, `classes[]` (`label`, `ko`, `domain`, `entry`, `loaded`, `reason`), `relations[]` (`src`, `rel`, `dst`), `entry_class`, `gaps`, `cypher` (a draft), `params`, `check`. Nothing is stored. `source: "rules"` means the keyword route answered: the model failed, took longer than 25 s, or the guardrail stepped in.
+
+### `GET /api/cq/coverage`
+
+`cq_count`, `classes[]` and `relations[]` with the ids of the questions that exercise each (`cqs`), `gaps[]` (`name`, `cqs`), `classes_covered`, `classes_total`, `relations_covered`, `relations_total`. Retired questions are not counted.
+
+### `POST /api/cq/run-all`
+
+Verifies every question that is not retired. `{total, pass, fail, skipped, error, cqs}`.
+
+### `GET | PUT | DELETE /api/cq/{cq_id}`
+
+`PUT` takes the body of `POST` plus `version`. Changing the query, params or expectation drops the run history; an approved question whose query changed returns to `review`.
+
+### `POST /api/cq/{cq_id}/status`
+
+Body: `{to, note (≤300)}`. Allowed: `draft` to `review` or `retired`; `review` to `approved`, `draft` or `retired`; `approved` to `review` or `retired`; `retired` to `draft`. `review` and `approved` need a query; `approved` also needs a passing registry check and a last run that did not fail.
+
+### `POST /api/cq/{cq_id}/comments`
+
+Body: `{text (1–1000)}`. Returns the question; at most 200 comments are kept.
+
+### `POST /api/cq/{cq_id}/run`
+
+Verifies one question and stores the run. A run: `at`, `by`, `status` (`pass | fail | skipped | error`), `stage` (`ontology` or `data`), `detail`, and for a run that reached the graph `row_count`, `latency_ms`, `sample` (≤3 rows). `skipped` means nothing could be concluded (no query, or the graph did not answer); it is not a pass.
+
+### `GET /api/rules`
+
+`{rules, count, last_run}`. A rule: `id`, `kind` (`range | cardinality | schema | custom`), `title`, `severity` (`violation | warning`), `labels`, `rels`, `cypher`, `sparql`, `shacl`. Only `cypher` runs; the other two are renderings and are null for the schema and business rules. `last_run` is this task's most recent run within 10 minutes, or null.
+
+### `POST /api/rules/run`
+
+Runs all 68 rules. `graph` (`neptune` or `unavailable`), `ran_at` (Unix seconds), `total`, `pass`, `fail`, `warn`, `skipped`, `error`, `results[]` — `rule_id`, `status`, `violations` (capped at 50, `more` says the cap was hit), `sample` (≤10 rows), `detail`, `latency_ms`. With `graph: "unavailable"` every rule is `skipped`: nothing was checked.
+
 ## Operations
+
+### `GET /api/ops/resources`
+
+State of the ECS services, the Neptune and Aurora clusters, the OpenSearch Serverless collection, the CloudFront distribution and the Cognito user pool, plus the models the API is configured to call (ADR-0020). Each group answers on its own: one that could not be read carries `error` (`access_denied | not_configured | not_found | unreachable | error`) and empty fields, and the request is still a 200. Read at most once per 30 s per task (`checked_at`, `cache_ttl_s`). Names and states only: no ARN, no endpoint.
+
+### `GET /api/ops/stores`
+
+What the three data stores hold: node counts per class and edge counts per relationship type in the graph, document kinds and the vector field of the search index with a few sample documents, definitions per kind in the document store with competency questions per status. Same rules as `/api/ops/resources`; a figure that was not read is null, never zero.
 
 ### `GET /api/ops/ingest`
 

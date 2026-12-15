@@ -12,7 +12,7 @@ would mis-rank or mis-route tool calls without raising errors.
   BM25 + KNN result envelopes. Wrong score formula would mis-rank
   candidates without surfacing as an error.
 - `api.services.agent._dispatch_tool` — name-to-implementation routing
-  for 7 agent tools. A silent rename or branch fall-through would route
+  for 9 agent tools. A silent rename or branch fall-through would route
   tool calls to the wrong implementation.
 """
 from __future__ import annotations
@@ -22,9 +22,43 @@ from unittest.mock import patch
 
 import pytest
 
-from data.load import _flatten_props
+from data.load import _flatten_props, _load_standards
 from api.services.search import _rrf_merge
 from api.services.agent import _dispatch_tool
+
+
+# ─── data.load._load_standards ───────────────────────────────────────────
+
+class TestLoadStandards:
+    """Category and Ingredient nodes are created as key-only stubs; this step
+    is the only one that gives them a name."""
+
+    def _run(self) -> list:
+        calls: list = []
+        with patch("data.load.neptune_cypher", side_effect=lambda q, p=None: calls.append((q, p)) or []):
+            counts = _load_standards()
+        assert counts["category_names"] > 0 and counts["ingredient_names"] > 0
+        assert len(calls) == counts["category_names"] + counts["ingredient_names"]
+        return calls
+
+    def test_names_are_set_on_existing_nodes_only(self) -> None:
+        for query, _ in self._run():
+            assert query.startswith("MATCH "), "MERGE would add mapping rows no product uses"
+            assert "SET n += $p" in query
+
+    def test_category_rows_carry_the_korean_name(self) -> None:
+        rows = {p["id"]: p["p"] for q, p in self._run() if ":Category" in q}
+        assert rows["10000159"]["retail_category_ko"] == "탄산음료"
+        assert rows["bty_toner"]["retail_category_ko"] == "토너/스킨"
+        assert "gs1_brick_code" not in rows["10000159"]
+        assert all(isinstance(v, (str, int, float, bool)) for p in rows.values() for v in p.values())
+
+    def test_ingredient_ids_match_the_loader_slug(self) -> None:
+        rows = {p["id"]: p["p"] for q, p in self._run() if ":Ingredient" in q}
+        assert rows["inci:water"]["name_ko"] == "정제수"
+        assert rows["foodon:00001006"] == {"name_ko": "브로콜리", "name_en": "Broccoli", "standard": "FoodOn"}
+        inci = [i for i in rows if i.startswith("inci:")]
+        assert inci and all(i == i.lower() and "_" not in i and " " not in i for i in inci)
 
 
 # ─── data.load._flatten_props ────────────────────────────────────────────
@@ -173,3 +207,47 @@ class TestDispatchTool:
         with patch("api.services.agent.search.hybrid_search", return_value=[]) as m:
             _dispatch_tool("semantic_search", {"query": "q"}, actor_id="alice")
         m.assert_called_once_with("q", top_k=10)
+
+
+# ─── metric tools: the model picks a stored definition, it writes no Cypher ──
+
+@pytest.mark.usefixtures("fresh_store")
+class TestMetricTools:
+    def test_both_tools_are_registered_and_take_no_cypher(self) -> None:
+        from api.services.agent import SYSTEM_PROMPT, TOOL_SPECS
+
+        specs = {t["toolSpec"]["name"]: t["toolSpec"]["inputSchema"]["json"] for t in TOOL_SPECS}
+        assert len(specs) == 9
+        assert set(specs["metric_search"]["properties"]) == {"query"}
+        assert set(specs["metric_run"]["properties"]) == {"metric_id", "params"}
+        assert specs["metric_run"]["required"] == ["metric_id"]
+        assert "metric_search" in SYSTEM_PROMPT and "metric_run" in SYSTEM_PROMPT
+
+    def test_metric_search_returns_contracts_without_cypher(self) -> None:
+        out = _dispatch_tool("metric_search", {"query": "등급별 회원 수"}, actor_id="alice")
+        assert out["metrics"][0]["id"] == "members_by_tier"
+        assert all("cypher" not in m for m in out["metrics"])
+        assert len(_dispatch_tool("metric_search", {}, actor_id="alice")["metrics"]) == 8
+
+    def test_metric_run_executes_the_stored_definition(self) -> None:
+        rows = [{"tier": "Gold", "members": 120}]
+        with patch("api.services.metrics.cypher_guard.run_readonly",
+                   return_value={"results": rows, "row_count": 1, "latency_ms": 4}) as run:
+            out = _dispatch_tool(
+                "metric_run",
+                # A `cypher` the model invents is not an input: only the stored text runs.
+                {"metric_id": "members_by_tier", "cypher": "MATCH (n) DETACH DELETE n"},
+                actor_id="alice",
+            )
+        assert out["status"] == "ok" and out["rows"] == rows
+        assert "DELETE" not in run.call_args.args[0] and "MembershipTier" in run.call_args.args[0]
+
+    def test_metric_run_says_why_there_is_no_figure(self) -> None:
+        from api.services import cypher_guard
+
+        assert _dispatch_tool("metric_run", {"metric_id": "no_such_metric"}, actor_id="a")["status"] == "not_found"
+        bad = _dispatch_tool("metric_run", {"metric_id": "brand_review_rating", "params": {}}, actor_id="a")
+        assert bad["status"] == "invalid_params" and bad["problems"] == ["brand_id 값이 필요합니다"]
+        with patch("api.services.metrics.cypher_guard.run_readonly", side_effect=cypher_guard.GraphUnavailable("x")):
+            out = _dispatch_tool("metric_run", {"metric_id": "members_by_tier"}, actor_id="a")
+        assert out["status"] == "graph_unavailable" and out["rows"] == []

@@ -2,7 +2,10 @@
 Pydantic schemas for the ontology demo data model (spec § 8).
 
 These types serve as the single source of truth for JSON serialization,
-LLM tool-use input schemas, and Neptune loading (Phase 3).
+LLM tool-use input schemas, and Neptune loading (Phase 3). One model per
+record file under data/output; `ontology/registry.py` names the model of each
+class and says which fields the loader keeps on the node, turns into
+relationships, or drops. `GET /api/ontology/properties` renders the two together.
 """
 from __future__ import annotations
 
@@ -254,3 +257,97 @@ class ExternalCategorySpend(BaseModel):
     industry_id: str
     period: str                    # e.g. "2026-Q1" — single demo bucket
     amount_krw: int
+
+
+# ─── Logistics (Phase 5) ───────────────────────────────────────────────────
+#
+# The record shapes data/synthetic/logistics.py writes. The generator builds
+# plain dicts; these models document them and let tests/test_ontology_schema.py
+# check the generated rows.
+
+RegionLevel = Literal["sido", "sigungu"]
+WarehouseType = Literal["mfr", "rdc", "3pl", "lastmile"]
+CarrierMode = Literal["parcel", "ftl", "cold"]
+ShipmentStatus = Literal["delivered", "in_transit", "delayed", "exception"]
+EventType = Literal["seasonal", "disaster", "promo", "strike", "outage"]
+StorageTemperature = Literal["ambient", "cold"]
+
+
+class Region(BaseModel):
+    region_code: str               # KOSTAT 행정구역코드 (시도 2자리, 시군구 5자리)
+    name_ko: str
+    name_en: Optional[str] = None
+    level: RegionLevel
+    parent_code: Optional[str] = None
+    lat: float
+    lng: float
+    population: Optional[int] = None
+
+
+class Warehouse(BaseModel):
+    wh_id: str
+    name_ko: str
+    type: WarehouseType
+    region_code: str
+    lat: float
+    lng: float
+    capacity_pallets: int
+    cold_chain: bool = False
+    # A manufacturer *name* (not an id): the loader resolves it to OPERATES
+    # where a Manufacturer has that name and keeps it as `operator_name_ko`.
+    operator_mfr_id: Optional[str] = None
+    operator_channel_id: Optional[str] = None
+
+
+class Carrier(BaseModel):
+    carrier_id: str
+    name_ko: str
+    name_en: Optional[str] = None
+    mode: CarrierMode
+    domestic: bool = True
+
+
+class Route(BaseModel):
+    route_id: str
+    from_wh_id: str
+    to_wh_id: str
+    carrier_id: str
+    mode: str = "road"
+    transit_hours: float
+    distance_km: float
+
+
+class Shipment(BaseModel):
+    shipment_id: str
+    route_id: str
+    carrier_id: str
+    sku_ids: List[str] = Field(default_factory=list)
+    pallets: int
+    dispatched_at: date
+    delivered_at: Optional[date] = None
+    status: ShipmentStatus
+    delay_reason: Optional[str] = None
+
+
+class Event(BaseModel):
+    event_id: str
+    name_ko: str
+    type: EventType
+    start: date
+    end: date
+    severity: int = Field(ge=1, le=5)
+    description_ko: str
+    demand_multiplier: float
+    affected_brick_codes: List[str] = Field(default_factory=list)
+    affected_region_codes: List[str] = Field(default_factory=list)
+
+
+class Inventory(BaseModel):
+    inv_id: str
+    wh_id: str
+    sku_id: str
+    on_hand_pallets: int
+    capacity_pallets: int
+    days_of_cover: float
+    last_updated: date
+    temperature: StorageTemperature

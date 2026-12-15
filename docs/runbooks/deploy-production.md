@@ -112,6 +112,28 @@ Direct ALB access is blocked by the SG (CloudFront prefix list only); verificati
 
 For headless verification of graph state (e.g. after a loader run), see [`reload-synthetic-data.md`](reload-synthetic-data.md) §5 "Verification".
 
+## 9. First deploy of the definitions and the ops console (ADR-0019, ADR-0020)
+
+`/cq`, `/metrics`, `/rules`, `/ops/resources` and `/ops/stores` need more than a new web image. The first time, deploy in this order:
+
+1. **API image before the web image.** `api/requirements.txt` gained `psycopg[binary]`, and the API imports `ontology/registry.py` and `ontology/rules.py` at start. The new pages call routes the previous API image does not have, so roll the API service first (steps 3–6), then the web service.
+2. **`cdk deploy` ComputeStack, then EdgeStack.** ComputeStack adds four read-only statements to the API task role (`InfraStatusEcsServices`, `InfraStatusDbClusters`, `InfraStatusSearchCollection`, `InfraStatusCapacityMetric`). EdgeStack attaches `ApiInfraStatusPolicy` to that role by name (`cloudfront:GetDistribution`, `cognito-idp:DescribeUserPool`, one `ssm:GetParameter`) and publishes `/<project>/<env>/edge/distribution-id`. Pass the image tags pushed in step 4, or the task-definition replacement rolls the services to `:latest`:
+
+   ```bash
+   cd infra-cdk
+   npx cdk diff --no-change-set -c ontology:apiImageTag=$TAG -c ontology:webImageTag=$TAG
+   npx cdk deploy <prefix>Compute <prefix>Edge -c ontology:apiImageTag=$TAG -c ontology:webImageTag=$TAG
+   ```
+
+   `npx cdk list` prints the stack names. Until both stacks are deployed, `/ops/resources` shows the denied reads per resource and the other pages work.
+3. **No data reload and no schema migration.** The document store creates its one table on first use in the Aurora PostgreSQL cluster the task definition already points at (`AURORA_SECRET_ARN`, `AURORA_DATABASE_NAME`), and seeds the built-in metrics and competency questions. The rules read the graph that is already loaded.
+
+Check afterwards:
+
+- `/ops/stores` names the document store as Aurora PostgreSQL. A yellow 「메모리 저장소로 동작합니다」 notice on `/cq` or `/metrics` means the API could not connect to Aurora: definitions saved then are lost when the connection comes back or the task restarts. Look for the store's connection error in `/aws/ecs/ontology-retail-dev/api`.
+- `/rules` → 「규칙 실행」. On the generated dataset the expected result is 64 pass and 4 warnings (53 products without a sales channel, 11 campaigns without a target persona, 1 persona without a concern, 4 products that carry an ingredient their concern avoids). Every rule `건너뜀` means the API could not reach Neptune.
+- `/cq` → 「전체 검증」. CQ-0003 is expected to fail on that dataset: it asserts that no product carries an ingredient its target concern avoids, and four do.
+
 ---
 
 ## Troubleshooting

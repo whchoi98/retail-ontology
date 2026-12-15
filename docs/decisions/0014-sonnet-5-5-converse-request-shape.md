@@ -42,7 +42,7 @@ All Converse calls build their kwargs with `api.aws_clients.converse_params(mode
 
 ### Neutral
 
-- The Haiku 4.5 lite model (KB RetrieveAndGenerate only) is unchanged; its code default is corrected to the deployed global profile ID.
+- The Haiku 4.5 lite model (KB RetrieveAndGenerate only) is unchanged; its code default is corrected to the deployed global profile ID. Superseded on 2026-12-13 by [ADR-0017](0017-haiku-5-5-lite-tier.md): the lite tier is Haiku 5.5, and a rollback now also needs the id allowed in the contract test.
 
 ## Implementation Notes
 

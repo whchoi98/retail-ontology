@@ -266,7 +266,7 @@ CANDIDATE_LTV_FLOOR = 1_500_000   # Gold 임계 2M의 75% — 상위 후보군
 ### 6.3 프론트엔드 노출
 
 - **사이드바**: `web/components/Sidebar.tsx` "객체 탐색" 섹션 + 시나리오 I·J·K.
-- **객체 카드**: `web/app/objects/[type]/page.tsx` 의 `TYPE_META` 가 슬러그 → 한국어 라벨 매핑.
+- **객체 카드**: `web/lib/ontology-meta.ts`의 `CLASSES`가 슬러그, 한국어 이름, 도메인을 정의하고 `web/app/objects/[type]/page.tsx`가 이를 읽습니다.
 - **시나리오 페이지**: `web/app/churn/page.tsx`, `web/app/acquisition/page.tsx`, `web/app/tier-up/page.tsx` 가 라우터 응답을 소비.
 - **Cytoscape**: 멤버쉽 노드 색은 [Section 6.2 색]과 동일 토큰 — `web/components/graph/CytoscapeView.tsx` 의 `ONTOLOGY_STYLE`에 라벨 셀렉터 추가하면 일관됨.
 
@@ -310,7 +310,7 @@ CANDIDATE_LTV_FLOOR = 1_500_000   # Gold 임계 2M의 75% — 상위 후보군
 4. [`api/routers/objects.py:_TYPE_REGISTRY`](../api/routers/objects.py) — 객체 탐색기 등록 + 정렬 키 정의.
 5. [`api/routers/ontology.py:_CLASSES`/`_RELATIONS`](../api/routers/ontology.py) — `domain: "membership"` 태그.
 6. [`web/components/Sidebar.tsx`](../web/components/Sidebar.tsx) — 객체 탐색 섹션 추가.
-7. [`web/app/objects/[type]/page.tsx`](../web/app/objects/[type]/page.tsx) — `TYPE_META` 매핑.
+7. [`web/lib/ontology-meta.ts`](../web/lib/ontology-meta.ts) — `CLASSES` 행(슬러그, 한국어 이름, 도메인)과 `RELATIONS`.
 8. (선택) 새 시나리오 라우터 — `api/routers/<scenario>.py` 추가, `api/main.py` 등록, 페이지/사이드바/가이드 투어/`api-reference.md` 갱신.
 9. `data/output/<entity>.json` 재생성 후 `tests/test_smoke.py`에 router 임포트 스모크 테스트 추가.
 10. 회귀 검증: `pytest tests -q && python -m compileall -q api data scripts`.

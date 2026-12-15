@@ -92,6 +92,69 @@ def cloudwatch():
     return session().client("cloudwatch", config=_RETRY_CONFIG)
 
 
+# ─── Status reads (ops console: services/infra_status.py, store_contents.py) ──
+# One describe call per resource, never retried: a slow AWS API must become
+# "no answer" on the page inside the page's own deadline, not a request that
+# waits out `_RETRY_CONFIG` (eight attempts, 120 s reads).
+_STATUS_CONFIG = Config(
+    connect_timeout=2,
+    read_timeout=4,
+    # `total_max_attempts` counts the first request: 1 is "no retry".
+    # (`max_attempts: 1` would be one retry, two requests.)
+    retries={"mode": "standard", "total_max_attempts": 1},
+)
+
+
+@lru_cache(maxsize=1)
+def ecs_status():
+    return session().client("ecs", config=_STATUS_CONFIG)
+
+
+@lru_cache(maxsize=1)
+def rds_status():
+    """Management API of both the Aurora and the Neptune cluster (Neptune shares it)."""
+    return session().client("rds", config=_STATUS_CONFIG)
+
+
+@lru_cache(maxsize=1)
+def cloudwatch_status():
+    return session().client("cloudwatch", config=_STATUS_CONFIG)
+
+
+@lru_cache(maxsize=1)
+def aoss_status():
+    return session().client("opensearchserverless", config=_STATUS_CONFIG)
+
+
+@lru_cache(maxsize=1)
+def ssm_status():
+    return session().client("ssm", config=_STATUS_CONFIG)
+
+
+@lru_cache(maxsize=1)
+def cloudfront_status():
+    """CloudFront is a global service; its API endpoint lives in us-east-1."""
+    return session().client("cloudfront", region_name="us-east-1", config=_STATUS_CONFIG)
+
+
+@lru_cache(maxsize=4)
+def cognito_status(region: str):
+    return session().client("cognito-idp", region_name=region, config=_STATUS_CONFIG)
+
+
+@lru_cache(maxsize=1)
+def neptune_status():
+    """Neptune data plane for the fixed count queries of /ops/stores. The
+    scenario client (`services/neptune.py`) keeps botocore's 60 s read and its
+    retries; a count that slow is "no answer" on a status page."""
+    s = get_settings()
+    return session().client(
+        "neptunedata",
+        endpoint_url=f"https://{s.neptune_endpoint}:{s.neptune_port}",
+        config=Config(connect_timeout=2, read_timeout=5, retries={"mode": "standard", "total_max_attempts": 1}),
+    )
+
+
 @lru_cache(maxsize=1)
 def aurora_credentials() -> Dict[str, str]:
     """Fetch and cache Aurora credentials at startup."""

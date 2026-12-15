@@ -23,6 +23,10 @@ os.environ.setdefault(
 )
 os.environ.setdefault("AURORA_DATABASE_NAME", "ontology_test")
 
+# Document store: the in-process fallback. Tests never read the Aurora secret
+# (tests/test_store.py covers PostgreSQL when DOC_STORE_TEST_DSN is set).
+os.environ.setdefault("DOC_STORE_BACKEND", "memory")
+
 # Neptune
 os.environ.setdefault("NEPTUNE_ENDPOINT", "test-neptune.cluster.ap-northeast-2.neptune.amazonaws.com")
 
@@ -56,3 +60,17 @@ os.environ.setdefault("PUBLIC_DOMAIN", "retail-ontology.test.invalid")
 # Production deployments leave these unset; api.middleware_auth defaults fail-closed.
 os.environ.setdefault("DEMO_PUBLIC_MODE", "true")
 os.environ.setdefault("REQUIRE_ORIGIN_AUTH", "false")
+
+
+import pytest  # noqa: E402  (env defaults above must come first)
+
+
+@pytest.fixture
+def fresh_store():
+    """An empty in-process document store for one test; the seeds are written
+    on first use by the metric and CQ services."""
+    from api.services import store
+
+    store.reset_store()
+    yield store.get_store()
+    store.reset_store()

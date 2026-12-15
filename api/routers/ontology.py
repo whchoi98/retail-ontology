@@ -1,9 +1,9 @@
 """Ontology meta-views (Palantir Foundry "Ontology Manager" inspired).
 
-  • /api/ontology/schema      — 12 core classes + their relationships as a
-                                Cytoscape-ready meta-graph. Counts via
-                                Neptune so the operator sees DATA-density
-                                next to TYPE-density.
+  • /api/ontology/schema      — the ontology classes (label, Korean name,
+                                domain) and the relationships between them,
+                                with live Neptune counts so the operator sees
+                                DATA-density next to TYPE-density.
   • /api/ontology/standards   — adapter mapping tables (GS1↔식약처,
                                 INCI↔한글 성분, FoodOn nutrient catalog).
                                 Read from ontology/mappings/*.csv bundled
@@ -23,93 +23,21 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from api.services import neptune
+from api.services import neptune, ontology_schema
+from ontology import registry as reg
 
 router = APIRouter(tags=["ontology"])
 
 
 # ─── Schema (meta-graph) ────────────────────────────────────────────────────
 
-# Per spec § 8.1 (Core Classes 12) + § 8.2 (Core Relations). Hardcoded here
-# rather than scraped so the meta-view stays stable even if Neptune is empty.
-_CLASSES: List[Dict[str, Any]] = [
-    {"label": "Product",      "ko": "상품",       "color": "#60a5fa", "domain": "core"},
-    {"label": "Brand",        "ko": "브랜드",     "color": "#f472b6", "domain": "core"},
-    {"label": "Manufacturer", "ko": "제조사",     "color": "#e879f9", "domain": "core"},
-    {"label": "Category",     "ko": "카테고리",   "color": "#94a3b8", "domain": "standards"},
-    {"label": "Ingredient",   "ko": "성분",       "color": "#34d399", "domain": "standards"},
-    {"label": "Nutrient",     "ko": "영양소",     "color": "#10b981", "domain": "standards"},
-    {"label": "Concern",      "ko": "관심사/효능", "color": "#fbbf24", "domain": "lifestyle"},
-    {"label": "Trend",        "ko": "트렌드",     "color": "#a78bfa", "domain": "lifestyle"},
-    {"label": "Persona",      "ko": "페르소나",   "color": "#fb923c", "domain": "lifestyle"},
-    {"label": "Channel",      "ko": "채널",       "color": "#22d3ee", "domain": "retail"},
-    {"label": "Promotion",    "ko": "프로모션",   "color": "#a3e635", "domain": "retail"},
-    {"label": "Review",       "ko": "리뷰",       "color": "#fb7185", "domain": "narrative"},
-    {"label": "Region",       "ko": "지역",       "color": "#0ea5e9", "domain": "logistics"},
-    {"label": "Warehouse",    "ko": "물류센터",   "color": "#14b8a6", "domain": "logistics"},
-    {"label": "Carrier",      "ko": "운송사",     "color": "#06b6d4", "domain": "logistics"},
-    {"label": "Route",        "ko": "운송 lane",  "color": "#84cc16", "domain": "logistics"},
-    {"label": "Shipment",     "ko": "출하",       "color": "#f59e0b", "domain": "logistics"},
-    {"label": "Event",        "ko": "이벤트",     "color": "#ec4899", "domain": "events"},
-    {"label": "Inventory",    "ko": "재고",       "color": "#22c55e", "domain": "logistics"},
-    # Membership / marketing layer
-    {"label": "Member",          "ko": "회원",       "color": "#f97316", "domain": "membership"},
-    {"label": "MembershipTier",  "ko": "회원등급",   "color": "#facc15", "domain": "membership"},
-    {"label": "Campaign",        "ko": "캠페인",     "color": "#d946ef", "domain": "membership"},
-    {"label": "Transaction",     "ko": "거래",       "color": "#38bdf8", "domain": "membership"},
-    {"label": "Touchpoint",      "ko": "마케팅 접점","color": "#c084fc", "domain": "membership"},
-    # Phase 2B external consumption layer (Scenario M / VIP)
-    {"label": "IndustryCategory","ko": "산업 카테고리","color": "#818cf8", "domain": "external"},
-    # Persona spine/narrative bridge edges live as a self-loop on Persona
-    # already covered by HAS_CONCERN. The DERIVED_FROM bridge edge is
-    # captured in _RELATIONS below.
-]
-
-_RELATIONS: List[Dict[str, Any]] = [
-    {"source": "Product", "target": "Brand",        "label": "BY_BRAND"},
-    {"source": "Brand",   "target": "Manufacturer", "label": "MANUFACTURED_BY"},
-    {"source": "Product", "target": "Category",     "label": "IN_CATEGORY"},
-    {"source": "Product", "target": "Ingredient",   "label": "HAS_INGREDIENT"},
-    {"source": "Product", "target": "Nutrient",     "label": "HAS_NUTRIENT"},
-    {"source": "Product", "target": "Concern",      "label": "TARGETS_CONCERN"},
-    {"source": "Concern", "target": "Ingredient",   "label": "PREFERS_INGREDIENT"},
-    {"source": "Concern", "target": "Ingredient",   "label": "AVOIDS_INGREDIENT"},
-    {"source": "Trend",   "target": "Ingredient",   "label": "INVOLVES"},
-    {"source": "Trend",   "target": "Category",     "label": "INVOLVES"},
-    {"source": "Persona", "target": "Concern",      "label": "HAS_CONCERN"},
-    {"source": "Review",  "target": "Product",      "label": "ABOUT"},
-    {"source": "Review",  "target": "Persona",      "label": "WRITTEN_BY"},
-    {"source": "Promotion", "target": "Product",    "label": "PROMOTES"},
-    {"source": "Product", "target": "Channel",      "label": "AVAILABLE_IN"},
-    # Logistics / SCM / Events
-    {"source": "Warehouse", "target": "Region",     "label": "LOCATED_IN"},
-    {"source": "Manufacturer", "target": "Warehouse", "label": "OPERATES"},
-    {"source": "Channel",   "target": "Warehouse",  "label": "FULFILLED_BY"},
-    {"source": "Route",     "target": "Warehouse",  "label": "FROM"},
-    {"source": "Route",     "target": "Warehouse",  "label": "TO"},
-    {"source": "Route",     "target": "Carrier",    "label": "CARRIED_BY"},
-    {"source": "Shipment",  "target": "Route",      "label": "VIA"},
-    {"source": "Shipment",  "target": "Carrier",    "label": "CARRIED_BY"},
-    {"source": "Shipment",  "target": "Product",    "label": "CONTAINS"},
-    {"source": "Event",     "target": "Region",     "label": "AFFECTS_REGION"},
-    {"source": "Event",     "target": "Category",   "label": "AFFECTS_CATEGORY"},
-    {"source": "Inventory", "target": "Warehouse",  "label": "HELD_AT"},
-    {"source": "Inventory", "target": "Product",    "label": "OF_SKU"},
-    # Membership / marketing
-    {"source": "Member",      "target": "MembershipTier", "label": "BELONGS_TO"},
-    {"source": "Member",      "target": "Persona",        "label": "MATCHES_PERSONA"},
-    {"source": "Member",      "target": "Channel",        "label": "PREFERS_CHANNEL"},
-    {"source": "Member",      "target": "Transaction",    "label": "MADE"},
-    {"source": "Transaction", "target": "Product",        "label": "OF_PRODUCT"},
-    {"source": "Member",      "target": "Touchpoint",     "label": "HAS_TOUCHPOINT"},
-    {"source": "Touchpoint",  "target": "Campaign",       "label": "FROM_CAMPAIGN"},
-    {"source": "Campaign",    "target": "Persona",        "label": "TARGETS"},
-    {"source": "Member",      "target": "Region",         "label": "LIVES_IN"},
-    {"source": "Persona",     "target": "Persona",        "label": "DERIVED_FROM"},
-    # Phase 2B external consumption (Scenario M / VIP wallet share)
-    {"source": "Member",          "target": "IndustryCategory", "label": "HAS_CATEGORY_SPEND"},
-    {"source": "IndustryCategory","target": "Category",         "label": "OVERLAPS_WITH"},
-]
+# Declared in ontology/registry.py rather than scraped, so the meta-view stays
+# stable even if Neptune is empty. `domain` is one of five groups; the web gives
+# each a colour and a node shape (web/lib/ontology-meta.ts), so the API carries
+# no colours. tests/test_ontology_registry.py keeps label / ko / domain and the
+# relationships equal on both sides.
+_CLASSES: List[Dict[str, Any]] = reg.classes()
+_RELATIONS: List[Dict[str, Any]] = reg.relations()
 
 
 class SchemaResponse(BaseModel):
@@ -138,12 +66,12 @@ def schema() -> SchemaResponse:
         pass
 
     standards = [
-        {"label": "GS1 GPC",       "scope": "Category brick codes (8-digit)", "kind": "global"},
-        {"label": "FoodOn",         "scope": "Food/nutrient ontology",          "kind": "global"},
-        {"label": "INCI",           "scope": "Cosmetic ingredient nomenclature","kind": "global"},
-        {"label": "schema.org",     "scope": "HealthCondition / Product / Brand","kind": "global"},
-        {"label": "식약처 (KFDA)",   "scope": "Korea food category + 효능표시",  "kind": "korea"},
-        {"label": "Custom KR",      "scope": "Beauty subcategories (시카/한방/...)","kind": "korea"},
+        {"label": "GS1 GPC",      "scope": "카테고리 brick 코드 (8자리)",        "kind": "global"},
+        {"label": "FoodOn",       "scope": "식품과 영양소 온톨로지",             "kind": "global"},
+        {"label": "INCI",         "scope": "화장품 성분 명명법",                 "kind": "global"},
+        {"label": "schema.org",   "scope": "HealthCondition, Product, Brand 어휘", "kind": "global"},
+        {"label": "식약처 (KFDA)", "scope": "식품 유형과 기능성 표시",            "kind": "korea"},
+        {"label": "Custom KR",    "scope": "뷰티 소분류 (시카, 한방 등)",        "kind": "korea"},
     ]
     return SchemaResponse(
         classes=_CLASSES,
@@ -152,6 +80,15 @@ def schema() -> SchemaResponse:
         edge_counts=edge_counts,
         standards=standards,
     )
+
+
+@router.get("/ontology/properties", response_model=ontology_schema.OntologySchema)
+def properties() -> ontology_schema.OntologySchema:
+    """The declared schema: per class its properties (type, allowed values,
+    whether the loader keeps it on the node, joins it or turns it into a
+    relationship) and per relationship type its class pairs and properties.
+    Built from `ontology/registry.py` and `data/schemas.py`; no graph is read."""
+    return ontology_schema.schema()
 
 
 # ─── Standards mapping (CSV browser) ────────────────────────────────────────
@@ -342,7 +279,7 @@ def validation_report() -> ValidationResponse:
     gs1_codes = {str(r["code"]) for r in rows if r.get("code")}
     gs1_missing = sorted(gs1_codes - gs1_keys)[:30]
     checks.append(ValidationCheck(
-        name="GS1 GPC ↔ 식약처(식품) 매핑 커버리지",
+        name="GS1 GPC와 식약처(식품) 매핑 커버리지",
         standard="GS1/KFDA",
         expected=len(gs1_codes),
         covered=len(gs1_codes & gs1_keys),
@@ -368,7 +305,7 @@ def validation_report() -> ValidationResponse:
     isolated_n = int(rows[0].get("isolated") or 0)
     isolated_skus = sorted(str(x) for x in (rows[0].get("isolated_skus") or []) if x)[:30]
     checks.append(ValidationCheck(
-        name="Product → Channel 적재 커버리지",
+        name="상품의 채널 적재 커버리지",
         standard="LOADER",
         expected=total_products,
         covered=total_products - isolated_n,

@@ -35,3 +35,11 @@ async def test_price_compare_returns_each_sku_once(client):
     assert resp.status_code == 200
     assert [c["sku_id"] for c in resp.json()["candidates"]] == ["prd_1", "prd_2", "prd_3"]
     assert search.call_args.kwargs["top_k"] == 9  # over-fetch to survive duplicates
+
+
+@pytest.mark.parametrize("q", ["", "가" * 501])
+async def test_price_compare_rejects_an_empty_or_over_long_query(client, q):
+    with patch("api.routers.price.search_svc.hybrid_search") as search:
+        resp = await client.post("/api/price/compare", json={"q": q})
+    assert resp.status_code == 422
+    search.assert_not_called()

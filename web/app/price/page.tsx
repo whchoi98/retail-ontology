@@ -1,12 +1,16 @@
 'use client';
 
-import { useState } from 'react';
-import { Store, Sparkles, ShoppingCart, Trophy, AlertTriangle } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Search } from 'lucide-react';
 
 import * as api from '@/lib/api-client';
+import { PageHeader } from '@/components/PageHeader';
+import { fmtDecimal, fmtInt, fmtWon } from '@/lib/format';
+import { PRICE_QUERY_MAX } from '@/lib/input-limits';
 import { useActivePersona } from '@/lib/persona-context';
+import { useLatestRequest } from '@/lib/use-latest-request';
 
-const SAMPLE_QUERIES = [
+const SAMPLES = [
   '시카 진정 크림',
   '임산부도 안전한 비건 토너',
   '운동 후 단백질 25g 이상 음료',
@@ -17,202 +21,203 @@ const SAMPLE_QUERIES = [
   '프로폴리스 면역 보충제',
 ];
 
+const DOMAIN_LABEL: Record<string, string> = { beauty: '화장품', grocery: '식품' };
+
+/** The API joins the reasons for its pick with a middot; show them as a list. */
+function reasonText(reason: string | null | undefined): string {
+  return (reason ?? '').split(' · ').join(', ');
+}
+
+function ChannelCell({ ch, best }: { ch: api.ChannelPrice; best: boolean }) {
+  const discounted = ch.in_stock && ch.discount_pct > 0;
+  return (
+    <div
+      className={[
+        'rounded-md border p-3',
+        best ? 'border-ink-400 bg-ink-800' : 'border-ink-700 bg-ink-800',
+        ch.in_stock ? '' : 'opacity-60',
+      ].join(' ')}
+    >
+      <div className="mb-2 flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-sm text-ink-100">{ch.channel_name_ko}</span>
+        {best && <span className="badge shrink-0">추천</span>}
+        {!ch.available && <span className="badge shrink-0">미입점</span>}
+        {ch.available && !ch.in_stock && <span className="badge badge-warn shrink-0">재고 없음</span>}
+      </div>
+      <div className="font-mono tabular-nums">
+        {/* The line is kept when there is no discount so the four cells stay one height. */}
+        <div className="h-4 text-2xs text-ink-500">
+          {discounted && (
+            <>
+              <span className="line-through">{fmtWon(ch.list_price_krw)}</span>
+              <span className="ml-2">{fmtInt(ch.discount_pct)}% 할인</span>
+            </>
+          )}
+        </div>
+        {/* A channel that does not carry the SKU has no price to show. */}
+        <div className="text-base leading-6 text-ink-100">
+          {ch.available ? fmtWon(discounted ? ch.final_price_krw : ch.list_price_krw) : '-'}
+        </div>
+        <div className="mt-2 flex items-center gap-3 text-2xs text-ink-500">
+          <span>점수 {fmtDecimal(ch.score)}</span>
+          {ch.persona_bonus > 0 && <span>선호 채널 가점 {fmtDecimal(ch.persona_bonus)}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function PriceComparePage() {
   const { active: activePersona } = useActivePersona();
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<api.PriceCompareResponse | null>(null);
+  // The query the current result or error belongs to — the retry target.
+  const [lastQuery, setLastQuery] = useState('');
+  const begin = useLatestRequest();
 
-  async function run(query: string) {
-    setLoading(true); setError(null); setResult(null);
+  async function run(raw: string, opts: { keepInput?: boolean } = {}) {
+    const query = raw.trim();
+    if (!query) return;
+    // Samples stay enabled while a comparison runs; only the newest answer lands.
+    const isLatest = begin();
+    if (!opts.keepInput) setQ(query);
+    setLastQuery(query);
+    setLoading(true);
+    setError(null);
+    setResult(null);
     try {
       const res = await api.priceCompare(query, { topK: 3, persona: activePersona?.id });
-      setResult(res); setQ(query);
+      if (isLatest()) setResult(res);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'unknown error');
+      if (isLatest()) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
   }
 
+  // The persona weights the channel ranking, so a persona switch re-runs the
+  // comparison on screen. `run` is the closure of this render and already sees
+  // the new persona; the text being typed is left alone.
+  useEffect(() => {
+    if (lastQuery) run(lastQuery, { keepInput: true });
+    // Only the persona is watched: `run` and `lastQuery` change on every search.
+  }, [activePersona?.id]);
+
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="h-14 border-b border-ink-700 bg-ink-900 flex items-center px-6">
-        <div className="text-xs text-ink-400">시나리오 G · 가격·가용성 비교</div>
-        <span className="ml-3 text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
-          4 채널 × N SKU 매트릭스 + 페르소나 가중치
-        </span>
-      </header>
+    <>
+      <PageHeader
+        code="G"
+        title="가격·가용성 비교"
+        meta="의미 검색 상위 SKU 3개, 채널 4곳, 입점 여부는 AVAILABLE_IN 관계, 가격과 재고는 합성 값"
+      />
 
-      <div className="flex-1 px-6 py-6 max-w-[1500px] mx-auto w-full flex flex-col gap-5">
-        <div>
-          <h1 className="text-2xl font-bold text-ink-50 mb-1 flex items-center gap-2">
-            <Store className="w-6 h-6 text-cyan-400" /> 가격·가용성 비교
-          </h1>
-          <p className="text-sm text-ink-400">
-            자연어 → 추천 SKU → CU·이마트·올리브영·마컬 4채널 가격/할인/재고 매트릭스 → 페르소나 선호 채널 가중치로 &ldquo;지금 사기 좋은 곳&rdquo; 추천
-          </p>
-        </div>
-
-        <form
-          onSubmit={(e) => { e.preventDefault(); if (q.trim()) run(q.trim()); }}
-          className="flex gap-2"
-        >
-          <div className="flex-1 relative">
-            <ShoppingCart className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400" />
+      <div className="mx-auto w-full max-w-[1500px] px-6 py-6 flex flex-col gap-5">
+        <form onSubmit={(e) => { e.preventDefault(); run(q); }} className="flex gap-2">
+          <div className="relative flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500"
+              strokeWidth={1.5}
+              aria-hidden
+            />
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="자연어 쿼리를 입력하세요"
-              className="w-full rounded-md border border-ink-700 bg-ink-900 text-ink-100 pl-9 pr-4 py-2.5 outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/40 placeholder:text-ink-500"
+              maxLength={PRICE_QUERY_MAX}
+              placeholder="비교할 상품을 문장으로 입력"
+              aria-label="비교할 상품"
+              className="field pl-9"
             />
           </div>
-          <button
-            type="submit"
-            disabled={loading || !q.trim()}
-            className="px-5 py-2.5 rounded-md bg-cyan-500 text-ink-950 font-semibold disabled:bg-ink-700 disabled:text-ink-500 hover:bg-cyan-400 transition"
-          >
-            {loading ? '비교 중…' : '비교'}
+          <button type="submit" disabled={!q.trim()} className="btn btn-primary">
+            비교
           </button>
         </form>
 
-        <div className="flex flex-wrap gap-2 items-center">
-          <span className="text-xs text-ink-400 flex items-center gap-1">
-            <Sparkles className="w-3.5 h-3.5 text-cyan-400" /> 추천 쿼리:
-          </span>
-          {SAMPLE_QUERIES.map((qq) => (
-            <button
-              key={qq}
-              onClick={() => { setQ(qq); run(qq); }}
-              className="text-xs px-3 py-1 rounded-full border border-ink-700 bg-ink-800 text-ink-300 hover:border-cyan-500 hover:text-cyan-300 transition"
-            >
-              {qq}
+        <div className="flex flex-wrap gap-2">
+          {SAMPLES.map((s) => (
+            <button key={s} type="button" onClick={() => run(s)} className="chip chip-inline">
+              {s}
             </button>
           ))}
         </div>
 
+        {loading && (
+          <p className="flex items-center gap-2 text-xs text-ink-400">
+            <span className="live-dot" aria-hidden /> 상품을 찾고 채널별 가격을 계산하는 중
+          </p>
+        )}
+
         {error && (
-          <div className="p-3 rounded-md bg-red-500/10 text-red-300 border border-red-500/30 text-sm">
-            오류: {error}
+          <div className="notice notice-bad flex items-center gap-3" role="alert">
+            <span className="min-w-0 flex-1 break-words">비교하지 못했습니다. {error}</span>
+            <button type="button" onClick={() => run(lastQuery)} className="btn btn-sm btn-secondary shrink-0">
+              다시 시도
+            </button>
           </div>
         )}
 
-        {loading && !result && !error && (
-          <div className="p-3 rounded-md border border-ink-700 bg-ink-900 text-xs text-ink-400 italic">
-            의미 검색 → 채널 매트릭스 합성 중…
-          </div>
+        {!result && !loading && !error && (
+          <p className="notice">
+            상품을 입력하면 CU 편의점, 이마트, 올리브영, 마켓컬리의 가격과 재고를 나란히 비교합니다
+          </p>
         )}
 
-        {result && (
-          <div className="space-y-5">
-            {result.persona_label && (
-              <div className="text-xs text-ink-400">
-                페르소나 가중치 적용:{' '}
-                <span className="font-semibold text-orange-300">{result.persona_label}</span>
-              </div>
-            )}
-            {result.candidates.length === 0 && (
-              <div className="p-4 rounded-md border border-dashed border-ink-700 text-sm text-ink-500 italic">
-                일치하는 상품이 없습니다.
-              </div>
-            )}
-            {result.candidates.map((c) => (
-              <article
-                key={c.sku_id}
-                className="rounded-lg border border-ink-700 bg-ink-800 p-5 hover:border-cyan-500/40 transition"
-              >
-                <div className="flex items-start gap-3 mb-4 flex-wrap">
-                  <div className="flex-1 min-w-0">
-                    <h2 className="text-base font-semibold text-ink-100 truncate">{c.name}</h2>
-                    <div className="flex items-center gap-2 mt-1 flex-wrap">
-                      <span className="font-mono text-[10px] text-ink-400">{c.sku_id}</span>
-                      {c.domain && (
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-ink-900 text-ink-300 border border-ink-700">
-                          {c.domain}
-                        </span>
-                      )}
-                      <span className="text-[10px] font-mono text-ink-400">
-                        기준가 ₩{c.base_price_krw.toLocaleString()}
-                      </span>
+        {result && result.candidates.length === 0 && (
+          <p className="notice">
+            「{result.query_echo}」에 맞는 상품을 찾지 못했습니다. 다른 표현으로 입력해 보세요.
+          </p>
+        )}
+
+        {result && result.candidates.length > 0 && (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1 text-2xs leading-4 text-ink-500">
+              <p>
+                {result.persona_label
+                  ? <>선호 채널 가점을 적용한 페르소나: <span className="text-ink-200">{result.persona_label}</span></>
+                  : '오른쪽 위에서 페르소나를 고르면 그 페르소나의 선호 채널이 점수에 반영됩니다'}
+              </p>
+              <p>
+                점수는 기준가보다 싼 정도 70%와 선호 채널 가점 30%의 합이고, 재고가 없는 채널은 0점입니다.
+                채널별 가격, 할인율, 재고는 데모용 합성 값입니다.
+              </p>
+            </div>
+
+            {result.candidates.map((c) => {
+              const best = c.channels.find((ch) => ch.channel_id === c.best_channel_id);
+              return (
+                <article key={c.sku_id} className="card p-5">
+                  <div className="mb-4 flex flex-wrap items-start gap-4">
+                    <div className="min-w-0 flex-1">
+                      <h2 className="truncate text-base font-medium text-ink-100" title={c.name}>{c.name}</h2>
+                      <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-ink-400">
+                        <span className="sku-tag">{c.sku_id}</span>
+                        {c.domain && <span>{DOMAIN_LABEL[c.domain] ?? c.domain}</span>}
+                        <span className="font-mono tabular-nums">기준가 {fmtWon(c.base_price_krw)}</span>
+                      </div>
                     </div>
+                    {best ? (
+                      <div className="max-w-full text-right">
+                        <div className="text-sm text-ink-100">추천 채널 {best.channel_name_ko}</div>
+                        <div className="mt-1 text-2xs text-ink-500">{reasonText(c.best_channel_reason)}</div>
+                      </div>
+                    ) : c.best_channel_reason ? (
+                      <span className="badge badge-warn">{reasonText(c.best_channel_reason)}</span>
+                    ) : null}
                   </div>
-                  {c.best_channel_id && (
-                    <div className="rounded-md border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-xs flex items-center gap-2">
-                      <Trophy className="w-3.5 h-3.5 text-cyan-300" />
-                      <div>
-                        <div className="text-cyan-200 font-semibold">
-                          추천: {c.channels.find((ch) => ch.channel_id === c.best_channel_id)?.channel_name_ko}
-                        </div>
-                        <div className="text-[10px] text-cyan-300/80">{c.best_channel_reason}</div>
-                      </div>
-                    </div>
-                  )}
-                </div>
 
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                  {c.channels.map((ch) => {
-                    const isBest = c.best_channel_id === ch.channel_id;
-                    return (
-                      <div
-                        key={ch.channel_id}
-                        className={[
-                          'rounded-md border p-3 transition',
-                          !ch.in_stock
-                            ? 'border-ink-700 bg-ink-950 opacity-60'
-                            : isBest
-                              ? 'border-cyan-500/60 bg-cyan-500/5 shadow-md shadow-cyan-500/10'
-                              : 'border-ink-700 bg-ink-900',
-                        ].join(' ')}
-                      >
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="text-sm font-semibold text-ink-100">{ch.channel_name_ko}</div>
-                          {!ch.available && (
-                            <span title="이 채널 미입점" className="text-[10px] font-mono text-ink-500">미입점</span>
-                          )}
-                          {ch.available && !ch.in_stock && (
-                            <span className="flex items-center gap-1 text-[10px] font-mono text-amber-300">
-                              <AlertTriangle className="w-3 h-3" /> 재고 없음
-                            </span>
-                          )}
-                          {isBest && (
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-500/40">
-                              BEST
-                            </span>
-                          )}
-                        </div>
-                        <div className="space-y-1">
-                          {ch.discount_pct > 0 && ch.in_stock ? (
-                            <>
-                              <div className="text-[11px] text-ink-500 font-mono line-through">
-                                ₩{ch.list_price_krw.toLocaleString()}
-                              </div>
-                              <div className="text-base font-bold text-ink-100 font-mono">
-                                ₩{ch.final_price_krw.toLocaleString()}
-                                <span className="ml-2 text-[11px] text-rose-300">-{ch.discount_pct}%</span>
-                              </div>
-                            </>
-                          ) : (
-                            <div className="text-base font-bold text-ink-100 font-mono">
-                              ₩{ch.list_price_krw.toLocaleString()}
-                            </div>
-                          )}
-                          {ch.persona_bonus > 0 && (
-                            <div className="text-[10px] text-orange-300">
-                              페르소나 보너스 +{(ch.persona_bonus * 100).toFixed(0)}%
-                            </div>
-                          )}
-                          <div className="text-[10px] font-mono text-ink-400">score {ch.score.toFixed(2)}</div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </article>
-            ))}
+                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    {c.channels.map((ch) => (
+                      <ChannelCell key={ch.channel_id} ch={ch} best={ch.channel_id === c.best_channel_id} />
+                    ))}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </div>
-    </div>
+    </>
   );
 }

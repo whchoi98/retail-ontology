@@ -10,3 +10,4 @@ PyJWT[crypto]>=2.9
 requests-aws4auth>=1.2
 cachetools>=5.3
 pdfplumber>=0.11
+psycopg[binary]>=3.2,<4

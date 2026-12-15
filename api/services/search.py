@@ -1,17 +1,19 @@
 """
-Hybrid search: OpenSearch BM25 (Nori) + KNN (Cohere embed) → Bedrock Rerank.
+Hybrid search: OpenSearch BM25 (Nori) + KNN (Cohere embed), merged by RRF.
 
 Pipeline (spec § 7.1):
-  1. Embed query (Cohere)
-  2. OpenSearch hybrid query: BM25 on Korean text + KNN on vector field
-  3. Bedrock Rerank top-100 → top-k via cross-region inference profile
-  4. Guardrails sweep before rerank (PII safety per spec § 10.2)
+  1. Guardrails sweep on the query (PII safety per spec § 10.2)
+  2. Embed query (Cohere)
+  3. OpenSearch BM25 on Korean text + KNN on the vector field, merged by RRF
+  4. Bedrock Rerank top-100 → top-k when a reranker is reachable. The
+     configured `cohere.rerank-v3` does not exist in ap-northeast-2, so the
+     deployed demo returns RRF order; `info["ranked_by"]` reports which.
 """
 from __future__ import annotations
 
 import json
 from functools import lru_cache
-from typing import Any, Dict, List, TypedDict
+from typing import Any, Dict, List, Optional, TypedDict
 from urllib.parse import urlparse
 
 from opensearchpy import AWSV4SignerAuth, OpenSearch, RequestsHttpConnection
@@ -35,8 +37,18 @@ def hybrid_search(
     candidate_pool: int = 100,
     apply_guardrails: bool = True,
     rerank: bool = True,
+    info: Optional[Dict[str, Any]] = None,
 ) -> List[SearchHit]:
+    """BM25 + KNN merged by RRF, then reranked when a reranker is reachable.
+
+    `info`, when given, is filled with `ranked_by`: "rerank" if the Bedrock
+    reranker ordered the hits, "rrf" if they are in fusion order (reranker not
+    configured, not available in the region, or failed). Callers that show the
+    pipeline to a user read it instead of assuming the rerank happened.
+    """
     settings = get_settings()
+    if info is not None:
+        info["ranked_by"] = "rrf"
     if apply_guardrails:
         scrubbed = guardrails.apply_or_none(query, source="INPUT") or query
     else:
@@ -94,9 +106,12 @@ def hybrid_search(
     # Reranker is optional — Cohere rerank-v3 may not be available in all
     # regions/accounts. Fall back to KNN+BM25 RRF order on any error.
     try:
-        return _bedrock_rerank(scrubbed, candidates, top_k)
+        ranked = _bedrock_rerank(scrubbed, candidates, top_k)
     except Exception:
         return candidates[:top_k]
+    if info is not None:
+        info["ranked_by"] = "rerank"
+    return ranked
 
 
 def _bedrock_rerank(query: str, candidates: List[SearchHit], top_k: int) -> List[SearchHit]:

@@ -1454,7 +1454,7 @@ exports[`CDK stack synthesis ComputeStack synthesizes 1`] = `
               },
               {
                 "Name": "BEDROCK_CHAT_MODEL_ID_LITE",
-                "Value": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+                "Value": "global.anthropic.claude-haiku-5-5",
               },
               {
                 "Name": "RAW_DOCS_BUCKET",
@@ -1862,6 +1862,41 @@ exports[`CDK stack synthesis ComputeStack synthesizes 1`] = `
               "Effect": "Allow",
               "Resource": "arn:aws:logs:ap-northeast-2:000000000000:log-group:/aws/ecs/ontology-retail-test/*",
               "Sid": "OpsGuardrailLogRead",
+            },
+            {
+              "Action": "ecs:DescribeServices",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:ecs:ap-northeast-2:000000000000:service/ontology-retail-test-cluster/ontology-retail-test-api",
+                "arn:aws:ecs:ap-northeast-2:000000000000:service/ontology-retail-test-cluster/ontology-retail-test-web",
+              ],
+              "Sid": "InfraStatusEcsServices",
+            },
+            {
+              "Action": "rds:DescribeDBClusters",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:rds:ap-northeast-2:000000000000:cluster:ontology-retail-test-neptune",
+                "arn:aws:rds:ap-northeast-2:000000000000:cluster:ontology-retail-test-aurora",
+              ],
+              "Sid": "InfraStatusDbClusters",
+            },
+            {
+              "Action": "aoss:BatchGetCollection",
+              "Condition": {
+                "StringEquals": {
+                  "aoss:collection": "ontology-retail-test-os",
+                },
+              },
+              "Effect": "Allow",
+              "Resource": "*",
+              "Sid": "InfraStatusSearchCollection",
+            },
+            {
+              "Action": "cloudwatch:GetMetricData",
+              "Effect": "Allow",
+              "Resource": "*",
+              "Sid": "InfraStatusCapacityMetric",
             },
             {
               "Action": [
@@ -4639,6 +4674,71 @@ exports[`CDK stack synthesis EdgeStack synthesizes 1`] = `
       },
       "Type": "AWS::Cognito::UserPoolGroup",
     },
+    "ApiInfraStatusPolicy124EC597": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "cloudfront:GetDistribution",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    {
+                      "Ref": "AWS::Partition",
+                    },
+                    ":cloudfront::000000000000:distribution/",
+                    {
+                      "Ref": "Distribution830FAC52",
+                    },
+                  ],
+                ],
+              },
+              "Sid": "InfraStatusDistribution",
+            },
+            {
+              "Action": "cognito-idp:DescribeUserPool",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "UserPool6BA7E5F2",
+                  "Arn",
+                ],
+              },
+              "Sid": "InfraStatusUserPool",
+            },
+            {
+              "Action": "ssm:GetParameter",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    {
+                      "Ref": "AWS::Partition",
+                    },
+                    ":ssm:ap-northeast-2:000000000000:parameter",
+                    {
+                      "Ref": "DistributionIdParam86E45413",
+                    },
+                  ],
+                ],
+              },
+              "Sid": "InfraStatusDistributionIdParam",
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "ApiInfraStatusPolicy124EC597",
+        "Roles": [
+          "ontology-retail-test-ecs-task-role-api",
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
     "AuthEdgeFnArnReader056BFAE9": {
       "DeletionPolicy": "Delete",
       "Properties": {
@@ -4859,6 +4959,24 @@ exports[`CDK stack synthesis EdgeStack synthesizes 1`] = `
         ],
       },
       "Type": "AWS::CloudFront::Distribution",
+    },
+    "DistributionIdParam86E45413": {
+      "Properties": {
+        "Description": "CloudFront distribution id - read by the API infra status page",
+        "Name": "/ontology-retail/test/edge/distribution-id",
+        "Tags": {
+          "Environment": "test",
+          "ManagedBy": "cdk",
+          "Project": "ontology-retail",
+          "Repo": "ontology-for-retail",
+          "Stack": "edge",
+        },
+        "Type": "String",
+        "Value": {
+          "Ref": "Distribution830FAC52",
+        },
+      },
+      "Type": "AWS::SSM::Parameter",
     },
     "MdGroup": {
       "Properties": {

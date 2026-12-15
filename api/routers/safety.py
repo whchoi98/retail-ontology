@@ -59,32 +59,32 @@ def _detect_domain(text: Optional[str]) -> Optional[str]:
 SAFETY_PROFILES: Dict[str, Dict[str, Any]] = {
     "pregnant": {
         "label": "임산부 안전",
-        "desc": "임산부가 피해야 할 성분(레티놀/살리실산/카페인 과다 등)을 함유한 제품을 위반으로 표시.",
+        "desc": "임산부가 피해야 할 성분(레티놀, 살리실산, 과다 카페인 등)을 함유한 제품을 위반으로 표시합니다",
         "concern_keywords": ["임산부", "임신", "수유"],
     },
     "child_4": {
         "label": "어린이 4세",
-        "desc": "유아·아동 대상 알레르겐(글루텐/땅콩/유제품)과 자극 성분을 위반으로 표시.",
+        "desc": "유아와 아동에게 흔한 알레르겐(글루텐, 땅콩, 유제품)과 자극 성분을 위반으로 표시합니다",
         "concern_keywords": ["어린이", "아이", "아동", "글루텐"],
     },
     "gluten_free": {
         "label": "글루텐프리",
-        "desc": "글루텐 함유 성분(밀/보리/호밀 등)을 위반으로 표시.",
+        "desc": "글루텐 함유 성분(밀, 보리, 호밀 등)을 위반으로 표시합니다",
         "concern_keywords": ["글루텐", "셀리악"],
     },
     "vegan": {
         "label": "비건",
-        "desc": "동물성 성분(꿀/우유/계란/콜라겐 등) 함유 제품을 위반으로 표시.",
+        "desc": "동물성 성분(꿀, 우유, 계란, 콜라겐 등) 함유 제품을 위반으로 표시합니다",
         "concern_keywords": ["비건", "동물성", "채식"],
     },
     "sensitive_skin": {
         "label": "민감성 피부",
-        "desc": "알코올/향료/파라벤 등 자극 성분 함유 제품을 위반으로 표시.",
+        "desc": "알코올, 향료, 파라벤 같은 자극 성분 함유 제품을 위반으로 표시합니다",
         "concern_keywords": ["민감성", "민감", "트러블", "시카"],
     },
     "diabetes": {
         "label": "당뇨 관리",
-        "desc": "고당류·정제 탄수화물 제품을 위반으로 표시.",
+        "desc": "고당류와 정제 탄수화물 제품을 위반으로 표시합니다",
         "concern_keywords": ["당뇨", "혈당", "저당"],
     },
 }
@@ -245,12 +245,16 @@ def safety_check(req: SafetyCheckRequest) -> SafetyCheckResponse:
     subgraph_edges: List[Dict[str, Any]] = []
 
     # Concern nodes always in subgraph
+    concern_node_ids: Dict[str, str] = {}
     for c in crows:
         cn = c.get("c")
         if not cn:
             continue
         cid_n = _node_id(cn)
-        subgraph_nodes[cid_n] = {"data": {"id": cid_n, "label": "Concern", **_props(cn)}}
+        concern_props = _props(cn)
+        subgraph_nodes[cid_n] = {"data": {"id": cid_n, "label": "Concern", **concern_props}}
+        if concern_props.get("concern_id"):
+            concern_node_ids[str(concern_props["concern_id"])] = cid_n
 
     for r in prows:
         prod = r.get("p") or {}
@@ -272,12 +276,40 @@ def safety_check(req: SafetyCheckRequest) -> SafetyCheckResponse:
             pid_n = _node_id(prod)
             if pid_n and pid_n not in subgraph_nodes:
                 subgraph_nodes[pid_n] = {"data": {"id": pid_n, "label": "Product", **p}}
+                # The edges come from what the scoring query already returned:
+                # the concerns the product targets and the avoided ingredients
+                # it contains. Ingredient nodes are keyed by ingredient id.
+                for cid in hit.matched_concerns:
+                    target = concern_node_ids.get(str(cid))
+                    if target:
+                        subgraph_edges.append(
+                            {"data": {"source": pid_n, "target": target, "label": "TARGETS_CONCERN"}}
+                        )
+                for iid in hit.violations:
+                    ing_n = f"ingredient:{iid}"
+                    subgraph_nodes.setdefault(
+                        ing_n, {"data": {"id": ing_n, "label": "Ingredient", "ingredient_id": iid}}
+                    )
+                    subgraph_edges.append(
+                        {"data": {"source": pid_n, "target": ing_n, "label": "HAS_INGREDIENT"}}
+                    )
+
+    # Which concern asks to avoid each ingredient drawn above.
+    for c in crows:
+        source = concern_node_ids.get(str(_props(c.get("c")).get("concern_id") or ""))
+        if not source:
+            continue
+        for iid in (c.get("avoided_ings") or []):
+            if f"ingredient:{iid}" in subgraph_nodes:
+                subgraph_edges.append(
+                    {"data": {"source": source, "target": f"ingredient:{iid}", "label": "AVOIDS_INGREDIENT"}}
+                )
 
     safe = safe[: req.top_k]
     violating = violating[: req.top_k]
     domain_label = {"beauty": "화장품 도메인만", "grocery": "식품 도메인만"}.get(domain or "", "전체 도메인")
     summary = (
-        f"'{profile['label']}' 프로필 · {domain_label} 기준. "
+        f"'{profile['label']}' 프로필, {domain_label} 기준. "
         f"매칭된 우려사항 {len(matched_concerns)}개, 피해야 할 성분 {len(avoided_ings)}개. "
         f"안전 후보 {len(safe)}개, 위반 후보 {len(violating)}개."
     )

@@ -27,7 +27,6 @@ const DEFAULT_ID = process.env.NEXT_PUBLIC_DEFAULT_LOGO_PRESET || 'aws';
 
 export function CompanyLogo() {
   const [presetId, setPresetId] = useState<string>(DEFAULT_ID);
-  const [hydrated, setHydrated] = useState(false);
 
   // Hydrate from localStorage on mount — SSR-safe.
   useEffect(() => {
@@ -39,7 +38,6 @@ export function CompanyLogo() {
     } catch {
       // ignore quota / disabled storage
     }
-    setHydrated(true);
   }, []);
 
   const cycle = () => {
@@ -55,18 +53,13 @@ export function CompanyLogo() {
 
   const preset = LOGO_PRESETS.find((p) => p.id === presetId) ?? LOGO_PRESETS[0];
 
-  // Avoid hydration mismatch — render the default preset until client mounts.
-  if (!hydrated && presetId !== DEFAULT_ID) {
-    // unreachable; just defensive
-  }
-
   return (
     <button
       type="button"
       onClick={cycle}
-      title={`로고: ${preset.label} (클릭하여 다음 프리셋으로 변경)`}
-      aria-label={`Cycle company logo, current: ${preset.label}`}
-      className="shrink-0 w-9 h-9 rounded-md bg-white/5 hover:bg-white/10 ring-1 ring-white/10 hover:ring-white/20 flex items-center justify-center overflow-hidden transition"
+      title={`로고: ${preset.label}. 누르면 다음 로고로 바뀝니다`}
+      aria-label={`회사 로고 바꾸기, 현재 ${preset.label}`}
+      className="shrink-0 w-8 h-8 rounded-md border border-ink-700 bg-ink-900 hover:border-ink-600 flex items-center justify-center overflow-hidden transition-colors"
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
