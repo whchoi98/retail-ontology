@@ -10,7 +10,7 @@ Two routes to the same shape of answer:
   the model rejects a forced `toolChoice`, ADR-0014) reads the question
   against the registry's classes, properties and relationships
 * a rule-based route, used when the model is unavailable, slow or answered
-  without the tool: class names found in the question, joined along the
+  twice without the tool: class names found in the question, joined along the
   shortest path through the registry's relationships
 
 Either way the result is held against the registry before it is returned: a
@@ -39,6 +39,11 @@ from ontology import registry
 log = logging.getLogger("retail.cq_suggest")
 
 _MODEL_BUDGET_S = 25
+_MODEL_ATTEMPTS = 2
+_CALL_THE_TOOL = (
+    "That reply was text. Call the `emit_mapping` tool now with that mapping, "
+    "and write nothing else."
+)
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="cq-suggest")
 
 Triple = Tuple[str, str, str]
@@ -213,9 +218,20 @@ def _from_rules(question: str) -> Dict[str, Any]:
 
 # ─── model ──────────────────────────────────────────────────────────────────
 
+# `analysis` comes first on purpose. At low effort Sonnet 5.5 often skips its
+# thinking block and reasons in the reply text instead, then writes the tool
+# call inside that text in a form Converse does not parse (stopReason
+# `tool_use`, no `toolUse` block: two of three live calls on 2026-12-15). A
+# field to reason in keeps the reasoning inside the call: 23 of 24 live calls
+# returned the block. The field is not used after that.
 _TOOL_SCHEMA = {
     "type": "object",
     "properties": {
+        "analysis": {
+            "type": "string",
+            "description": "Two or three sentences of reasoning about the mapping, "
+                           "written before the other fields.",
+        },
         "classes": {
             "type": "array",
             "description": "Ontology classes the question needs, most central first.",
@@ -255,7 +271,7 @@ _TOOL_SCHEMA = {
             "description": "Example value for every $parameter the query uses.",
         },
     },
-    "required": ["classes", "relations", "entry_class", "gaps", "cypher", "params"],
+    "required": ["analysis", "classes", "relations", "entry_class", "gaps", "cypher", "params"],
 }
 
 _SYSTEM = (
@@ -269,7 +285,8 @@ _SYSTEM = (
     "Return named columns (`p.sku_id AS sku_id`), never whole nodes, and end with LIMIT 20 "
     "unless the query aggregates. If the listed schema cannot answer the question, return "
     "an empty `cypher` and say what is missing in `gaps`.\n"
-    "Answer by calling the `emit_mapping` tool exactly once. Do not answer in text."
+    "Answer only by calling the `emit_mapping` tool, exactly once. Put your reasoning in "
+    "its `analysis` field. Write no text before or after the tool call."
 )
 
 _ID_EXAMPLES = (
@@ -312,28 +329,46 @@ def _ask_model(question: str, role: Optional[str]) -> Dict[str, Any]:
         f"{_ID_EXAMPLES}\n\n"
         f"## Competency question{asked_by}\n{question}"
     )
-    resp = bedrock_runtime().converse(
-        modelId=s.bedrock_chat_model_id,
-        messages=[{"role": "user", "content": [{"text": user}]}],
-        system=[{"text": _SYSTEM}],
-        toolConfig={
-            "tools": [{
-                "toolSpec": {
-                    "name": "emit_mapping",
-                    "description": "Emit the ontology mapping for the competency question.",
-                    "inputSchema": {"json": _TOOL_SCHEMA},
-                },
-            }],
-            "toolChoice": {"auto": {}},
-        },
-        # Room for adaptive thinking ahead of the tool call.
-        **converse_params(s.bedrock_chat_model_id, max_tokens=4096, effort="low"),
-    )
-    for block in resp.get("output", {}).get("message", {}).get("content", []):
-        tool_use = block.get("toolUse")
-        if tool_use and tool_use.get("name") == "emit_mapping":
-            return tool_use.get("input") or {}
-    raise RuntimeError(f"no tool_use block (stop={resp.get('stopReason')!r})")
+    messages: List[Dict[str, Any]] = [{"role": "user", "content": [{"text": user}]}]
+    stop = None
+    # The tool choice cannot be forced, so a reply without the call is possible.
+    # One more ask (3 to 6 s each) fits the budget `suggest()` gives this route.
+    for _ in range(_MODEL_ATTEMPTS):
+        resp = bedrock_runtime().converse(
+            modelId=s.bedrock_chat_model_id,
+            messages=messages,
+            system=[{"text": _SYSTEM}],
+            toolConfig={
+                "tools": [{
+                    "toolSpec": {
+                        "name": "emit_mapping",
+                        "description": "Emit the ontology mapping for the competency question.",
+                        "inputSchema": {"json": _TOOL_SCHEMA},
+                    },
+                }],
+                "toolChoice": {"auto": {}},
+            },
+            # Room for adaptive thinking ahead of the tool call.
+            **converse_params(s.bedrock_chat_model_id, max_tokens=4096, effort="low"),
+        )
+        content = resp.get("output", {}).get("message", {}).get("content", [])
+        for block in content:
+            tool_use = block.get("toolUse")
+            if tool_use and tool_use.get("name") == "emit_mapping":
+                return tool_use.get("input") or {}
+        stop = resp.get("stopReason")
+        log.info("cq suggest: reply without the tool call (stop=%r)", stop)
+        said = [{"text": block["text"]} for block in content if block.get("text")]
+        if said:
+            # What it wrote is the mapping in prose. Asking for that as a call
+            # brought the block back in 4 of 4 live cases; the same question
+            # asked again from the start failed twice in a row once.
+            messages = [
+                messages[0],
+                {"role": "assistant", "content": said},
+                {"role": "user", "content": [{"text": _CALL_THE_TOOL}]},
+            ]
+    raise RuntimeError(f"no tool_use block in {_MODEL_ATTEMPTS} replies (stop={stop!r})")
 
 
 class _Blocked(Exception):

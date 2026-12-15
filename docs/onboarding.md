@@ -66,7 +66,7 @@ python3 -m compileall -q api data scripts ontology
 (cd web && npx tsc --noEmit)
 (cd infra-cdk && npx tsc --noEmit)
 
-# 3. Offline pytest suite (798 tests; 6 skip without DOC_STORE_TEST_DSN)
+# 3. Offline pytest suite (799 tests; 6 skip without DOC_STORE_TEST_DSN)
 pytest tests -q
 
 # 4. CDK snapshot + deployed-state contract tests (26)

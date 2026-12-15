@@ -174,6 +174,10 @@ def test_the_model_request_is_the_chat_tier_with_one_unforced_tool():
     assert [t["toolSpec"]["name"] for t in kwargs["toolConfig"]["tools"]] == ["emit_mapping"]
     assert "temperature" not in kwargs["inferenceConfig"]
     assert kwargs["additionalModelRequestFields"]["output_config"]["effort"] == "low"
+    # A field to reason in, ahead of the mapping: without it the live model
+    # reasons in the reply text and the call does not come back as a block.
+    schema = kwargs["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"]
+    assert list(schema["properties"])[0] == "analysis" and schema["required"][0] == "analysis"
     prompt = kwargs["messages"][0]["content"][0]["text"]
     assert "(Product)-[:BY_BRAND]->(Brand)" in prompt and "asked by: data" in prompt
     assert "HAS_CATEGORY_SPEND {period, amount_krw}" in prompt
@@ -187,3 +191,37 @@ def test_a_model_that_answers_in_text_falls_back_to_the_rules():
             mock.patch.object(sg, "bedrock_runtime", return_value=runtime):
         out = sg.suggest("브랜드별 상품 수")
     assert out["source"] == "rules" and out["check"]["ok"]
+    # Asked again before giving up, and no more than that.
+    assert runtime.converse.call_count == sg._MODEL_ATTEMPTS == 2
+
+
+def test_a_reply_without_the_tool_call_is_asked_once_more():
+    # The shape the deployed model returned: the call written inside the text,
+    # `stopReason` saying `tool_use`, and no `toolUse` block.
+    in_text = {"output": {"message": {"content": [
+        {"text": "브랜드를 기준으로 봅니다.\n<emit_mapping>\n<parameter name=\"entry_class\">Brand</parameter>"},
+    ]}}, "stopReason": "tool_use"}
+    as_block = {"output": {"message": {"content": [
+        {"toolUse": {"toolUseId": "t1", "name": "emit_mapping", "input": {
+            "analysis": "브랜드 하나로 답할 수 있습니다.",
+            "classes": [{"label": "Brand", "reason": "집계 기준"}], "relations": [], "entry_class": "Brand",
+            "gaps": [], "cypher": "MATCH (b:Brand) RETURN b.brand_id AS brand_id LIMIT 20", "params": {}}}},
+    ]}}, "stopReason": "tool_use"}
+    runtime = mock.MagicMock()
+    runtime.converse.side_effect = [in_text, as_block]
+    with mock.patch.object(sg.guardrails, "apply", return_value=("브랜드 목록", False)) as screen, \
+            mock.patch.object(sg, "bedrock_runtime", return_value=runtime):
+        out = sg.suggest("브랜드 목록")
+    assert out["source"] == "model" and out["entry_class"] == "Brand"
+    assert runtime.converse.call_count == 2
+    # The second ask carries what the model wrote and asks for it as a call.
+    first, second = [c.kwargs["messages"] for c in runtime.converse.call_args_list]
+    assert [m["role"] for m in first] == ["user"]
+    assert [m["role"] for m in second] == ["user", "assistant", "user"]
+    assert second[0] == first[0]
+    assert second[1]["content"] == [{"text": in_text["output"]["message"]["content"][0]["text"]}]
+    assert "emit_mapping" in second[2]["content"][0]["text"]
+    # The question is screened once, not once per ask.
+    assert screen.call_count == 1
+    # The reasoning field is for the model: it is not part of the answer.
+    assert "analysis" not in out

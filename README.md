@@ -177,7 +177,7 @@ python3 -m compileall -q api data scripts ontology
 cd web && npx tsc --noEmit
 cd infra-cdk && npx tsc --noEmit
 
-# 3. Pytest offline suite (798 tests, ~4s; 6 skip without DOC_STORE_TEST_DSN) — smoke imports, repo contracts, the read-only Cypher gateway, metrics / CQ / rules, ops reads, API integration with mocked services
+# 3. Pytest offline suite (799 tests, ~4s; 6 skip without DOC_STORE_TEST_DSN) — smoke imports, repo contracts, the read-only Cypher gateway, metrics / CQ / rules, ops reads, API integration with mocked services
 pip install -r api/requirements.txt -r requirements-dev.txt
 pytest tests -q
 
@@ -389,7 +389,7 @@ python3 -m compileall -q api data scripts ontology
 cd web && npx tsc --noEmit
 cd infra-cdk && npx tsc --noEmit
 
-# 3. Pytest 오프라인 스위트 (798 tests, 약 4초, DOC_STORE_TEST_DSN이 없으면 6개 skip) — smoke import, 저장소 계약, 읽기 전용 Cypher gateway, 지표와 역량 질문과 규칙, 운영 조회, API 통합 (서비스 모킹)
+# 3. Pytest 오프라인 스위트 (799 tests, 약 4초, DOC_STORE_TEST_DSN이 없으면 6개 skip) — smoke import, 저장소 계약, 읽기 전용 Cypher gateway, 지표와 역량 질문과 규칙, 운영 조회, API 통합 (서비스 모킹)
 pip install -r api/requirements.txt -r requirements-dev.txt
 pytest tests -q
 

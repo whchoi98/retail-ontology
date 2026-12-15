@@ -342,7 +342,7 @@ Body: `question` (1–500), `role`, `cypher` (≤4000, may be empty), `params` (
 
 ### `POST /api/cq/suggest`
 
-Body: `{question (1–500), role}`. Returns `source` (`model` or `rules`), `guardrail_blocked`, `classes[]` (`label`, `ko`, `domain`, `entry`, `loaded`, `reason`), `relations[]` (`src`, `rel`, `dst`), `entry_class`, `gaps`, `cypher` (a draft), `params`, `check`. Nothing is stored. `source: "rules"` means the keyword route answered: the model failed, took longer than 25 s, or the guardrail stepped in.
+Body: `{question (1–500), role}`. Returns `source` (`model` or `rules`), `guardrail_blocked`, `classes[]` (`label`, `ko`, `domain`, `entry`, `loaded`, `reason`), `relations[]` (`src`, `rel`, `dst`), `entry_class`, `gaps`, `cypher` (a draft), `params`, `check`. Nothing is stored. `source: "rules"` means the keyword route answered: the model failed, took longer than 25 s, replied twice without the tool call, or the guardrail stepped in or could not be asked.
 
 ### `GET /api/cq/coverage`
 

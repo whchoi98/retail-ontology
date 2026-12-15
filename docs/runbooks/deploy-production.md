@@ -117,22 +117,24 @@ For headless verification of graph state (e.g. after a loader run), see [`reload
 `/cq`, `/metrics`, `/rules`, `/ops/resources` and `/ops/stores` need more than a new web image. The first time, deploy in this order:
 
 1. **API image before the web image.** `api/requirements.txt` gained `psycopg[binary]`, and the API imports `ontology/registry.py` and `ontology/rules.py` at start. The new pages call routes the previous API image does not have, so roll the API service first (steps 3–6), then the web service.
-2. **`cdk deploy` ComputeStack, then EdgeStack.** ComputeStack adds four read-only statements to the API task role (`InfraStatusEcsServices`, `InfraStatusDbClusters`, `InfraStatusSearchCollection`, `InfraStatusCapacityMetric`). EdgeStack attaches `ApiInfraStatusPolicy` to that role by name (`cloudfront:GetDistribution`, `cognito-idp:DescribeUserPool`, one `ssm:GetParameter`) and publishes `/<project>/<env>/edge/distribution-id`. Pass the image tags pushed in step 4, or the task-definition replacement rolls the services to `:latest`:
+2. **`cdk deploy` ComputeStack, then EdgeStack, from a terminal.** ComputeStack adds four read-only statements to the API task role (`InfraStatusEcsServices`, `InfraStatusDbClusters`, `InfraStatusSearchCollection`, `InfraStatusCapacityMetric`). EdgeStack attaches `ApiInfraStatusPolicy` to that role by name (`cloudfront:GetDistribution`, `cognito-idp:DescribeUserPool`, one `ssm:GetParameter`) and publishes `/<project>/<env>/edge/distribution-id`. Both are IAM additions, so `cdk deploy` prints them and waits for a `y`: it fails without a terminal, and the project settings deny `--require-approval never`. Pass the image tags pushed in step 4, or the task-definition replacement rolls the services to `:latest`:
 
    ```bash
    cd infra-cdk
-   npx cdk diff --no-change-set -c ontology:apiImageTag=$TAG -c ontology:webImageTag=$TAG
-   npx cdk deploy <prefix>Compute <prefix>Edge -c ontology:apiImageTag=$TAG -c ontology:webImageTag=$TAG
+   npx cdk diff --no-change-set OntologyRetailCompute OntologyRetailEdge -c ontology:apiImageTag=$TAG -c ontology:webImageTag=$TAG
+   npx cdk deploy OntologyRetailCompute OntologyRetailEdge -c ontology:apiImageTag=$TAG -c ontology:webImageTag=$TAG
    ```
 
-   `npx cdk list` prints the stack names. Until both stacks are deployed, `/ops/resources` shows the denied reads per resource and the other pages work.
-3. **No data reload and no schema migration.** The document store creates its one table on first use in the Aurora PostgreSQL cluster the task definition already points at (`AURORA_SECRET_ARN`, `AURORA_DATABASE_NAME`), and seeds the built-in metrics and competency questions. The rules read the graph that is already loaded.
+   Read the diff first. The stacks were last updated on 2026-04-27, so on 2026-12-15 it also carried what ADR-0015 codified and nobody had applied: the literal `PUBLIC_DOMAIN` (live since a hand-registered revision) and the API model ids (live since the revision of 2026-12-15), the CloudFront alias and certificate (live) and the Cognito callback and logout URLs (set by CLI, per ADR-0015), and the Lambda@Edge function on `nodejs24.x` with its public paths as code. The live function is `nodejs20.x`, last changed by hand on 2026-05-09, and already sends `/` to the login. The EdgeStack update republishes the edge function, so the distribution takes several minutes to settle.
+
+   Until both stacks are deployed, `/ops/resources` shows `access_denied` per resource and the other pages work. The rollout of 2026-12-15 was done without it: steps 3–6 with the two images, and `BEDROCK_CHAT_MODEL_ID` and `BEDROCK_CHAT_MODEL_ID_LITE` set to the values in `compute-stack.ts` on the new API revision (the revision it was copied from still named Sonnet 4.6 and Haiku 4.5).
+3. **No schema migration, and no data reload for these pages.** The document store creates its one table on first use in the Aurora PostgreSQL cluster the task definition already points at (`AURORA_SECRET_ARN`, `AURORA_DATABASE_NAME`), and seeds the built-in metrics and competency questions. The rules read the graph that is already loaded.
 
 Check afterwards:
 
 - `/ops/stores` names the document store as Aurora PostgreSQL. A yellow 「메모리 저장소로 동작합니다」 notice on `/cq` or `/metrics` means the API could not connect to Aurora: definitions saved then are lost when the connection comes back or the task restarts. Look for the store's connection error in `/aws/ecs/ontology-retail-dev/api`.
-- `/rules` → 「규칙 실행」. On the generated dataset the expected result is 64 pass and 4 warnings (53 products without a sales channel, 11 campaigns without a target persona, 1 persona without a concern, 4 products that carry an ingredient their concern avoids). Every rule `건너뜀` means the API could not reach Neptune.
-- `/cq` → 「전체 검증」. CQ-0003 is expected to fail on that dataset: it asserts that no product carries an ingredient its target concern avoids, and four do.
+- `/rules` → 「규칙 실행」. The deployed graph gave 65 pass and 3 warnings on 2026-12-15 (11 campaigns without a target persona, 6 personas without a concern, 1 product that carries an ingredient its concern avoids). It was loaded in May 2026 and not reloaded; the dataset replayed through the current loader gives 64 pass and 4 warnings (53 products without a sales channel, 11 campaigns, 1 persona, 4 products). Every rule `건너뜀` means the API could not reach Neptune.
+- `/cq` → 「전체 검증」. CQ-0003 is expected to fail: it asserts that no product carries an ingredient its target concern avoids, and one does on the deployed graph (four in the replayed dataset). CQ-0010 has no verification query and is skipped. 「제안 받기」 should say the model answered; `source: "rules"` on every question means the model call failed (look for `cq suggest:` in `/aws/ecs/ontology-retail-dev/api`).
 
 ---
 

@@ -55,7 +55,7 @@ CDK snapshot tests live separately under `infra-cdk/test/` (Jest), not here.
 # Install dev deps (one-time)
 pip install -r api/requirements.txt -r requirements-dev.txt
 
-# Run all tests (798; 6 skip without DOC_STORE_TEST_DSN)
+# Run all tests (799; 6 skip without DOC_STORE_TEST_DSN)
 pytest tests -q
 
 # Include the PostgreSQL store contract (any empty database will do)
