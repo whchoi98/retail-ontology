@@ -196,8 +196,8 @@ export default function LogisticsPage() {
     : null;
 
   const meta = data
-    ? `거점 ${data.warehouses.length}개, 구간 ${data.routes.length}개, 운송사 ${data.carriers.length}개, Neptune openCypher 조회, 물류 도우미는 Sonnet 5.5 도구 호출`
-    : 'Neptune openCypher 조회, 물류 도우미는 Sonnet 5.5 도구 호출';
+    ? `거점 ${data.warehouses.length}개, 구간 ${data.routes.length}개, 운송사 ${data.carriers.length}개, Neptune openCypher 조회, 물류 도우미는 Sonnet 5.6 도구 호출`
+    : 'Neptune openCypher 조회, 물류 도우미는 Sonnet 5.6 도구 호출';
 
   return (
     <>

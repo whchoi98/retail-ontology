@@ -6,7 +6,7 @@ it asks for that the ontology does not have (`gaps`).
 
 Two routes to the same shape of answer:
 
-* the chat model (Sonnet 5.5, one tool call asked for in the system prompt:
+* the chat model (Sonnet 5.6, one tool call asked for in the system prompt:
   the model rejects a forced `toolChoice`, ADR-0014) reads the question
   against the registry's classes, properties and relationships
 * a rule-based route, used when the model is unavailable, slow or answered

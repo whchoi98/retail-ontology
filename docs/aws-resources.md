@@ -83,7 +83,7 @@ Fargate 모드, 2개 서비스 호스팅.
 ### ECS Service: Web (`ontology-retail-dev-web`)
 
 - **Fargate ARM64**, 2-replica
-- **Next.js 14 App Router standalone build**
+- **Next.js 16 App Router standalone build**
 - 시나리오 A–M + Knowledge Graph 객체 탐색기 + 운영 콘솔 + `/codegraph` 메타 페이지 + 사이드바 설정 가능 회사 로고 (CompanyLogo, 4 SVG 프리셋)
 - API와 같은 ALB 뒤, path-based routing (`/api/*` → API, 나머지 → Web)
 
@@ -158,11 +158,11 @@ Fargate 모드, 2개 서비스 호스팅.
 
 | 모델 | 용도 | 호출 위치 |
 |---|---|---|
-| **Sonnet 5.5** (`global.anthropic.claude-sonnet-5-5`) | 채팅(B), 인사이트(C)의 Korean answer 생성 + 도구 호출 | `api/services/agent.py` |
+| **Sonnet 5.6** (`global.anthropic.claude-sonnet-5-6`) | 채팅(B), 인사이트(C)의 Korean answer 생성 + 도구 호출 | `api/services/agent.py` |
 | **Cohere `embed-v4`** (1024d, `global.cohere.embed-v4:0`) | 쿼리 + 문서 임베딩 (KNN feeder) | `api/services/search.py` |
 | **Cohere `rerank-v3`** (cross-region inference profile) | RRF 후 top-K 재정렬 | `api/services/search.py` (실패 시 RRF 순서 유지하며 fallback) |
 
-> Sonnet 5.5은 **never Haiku-Lite** ([CLAUDE.md](../CLAUDE.md) 규칙). 채팅·인사이트 모두 동일 모델 — analytical voice quality 일관성 유지.
+> Sonnet 5.6은 **never Haiku-Lite** ([CLAUDE.md](../CLAUDE.md) 규칙). 채팅·인사이트 모두 동일 모델 — analytical voice quality 일관성 유지.
 
 ### Bedrock Knowledge Base (`<knowledge-base-id>`)
 

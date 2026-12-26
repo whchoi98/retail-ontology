@@ -1450,7 +1450,7 @@ exports[`CDK stack synthesis ComputeStack synthesizes 1`] = `
               },
               {
                 "Name": "BEDROCK_CHAT_MODEL_ID",
-                "Value": "global.anthropic.claude-sonnet-5-5",
+                "Value": "global.anthropic.claude-sonnet-5-6",
               },
               {
                 "Name": "BEDROCK_CHAT_MODEL_ID_LITE",

@@ -168,7 +168,7 @@ def test_the_model_request_is_the_chat_tier_with_one_unforced_tool():
 
     kwargs = runtime.converse.call_args.kwargs
     settings = sg.get_settings()
-    # The chat tier, one tool, not forced: Sonnet 5.5 rejects `tool` / `any` (ADR-0014).
+    # The chat tier, one tool, not forced: Sonnet 5.x rejects `tool` / `any` (ADR-0014).
     assert kwargs["modelId"] == settings.bedrock_chat_model_id
     assert kwargs["toolConfig"]["toolChoice"] == {"auto": {}}
     assert [t["toolSpec"]["name"] for t in kwargs["toolConfig"]["tools"]] == ["emit_mapping"]

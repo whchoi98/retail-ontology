@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useParams } from 'next/navigation';
 import { RefreshCcw } from 'lucide-react';
 
 import * as api from '@/lib/api-client';
@@ -39,7 +40,8 @@ const AREAS: Record<string, { title: string; meta: string }> = {
   },
 };
 
-export default function OpsPage({ params }: { params: { area: string } }) {
+export default function OpsPage() {
+  const params = useParams<{ area: string }>();
   const area = AREAS[params.area];
   return (
     <>

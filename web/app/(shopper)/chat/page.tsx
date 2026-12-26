@@ -30,7 +30,7 @@ const SAMPLES: { label: string; topic: string }[] = [
 const PHASE_LABEL: Record<string, string> = {
   guardrail: '입력 가드레일',
   memory: '메모리 저장',
-  bedrock: 'Sonnet 5.5 추론',
+  bedrock: 'Sonnet 5.6 추론',
   'guardrail-out': '응답 가드레일',
 };
 
@@ -100,7 +100,7 @@ export default function ChatPage() {
       <PageHeader
         code="B"
         title="대화형 에이전트"
-        meta="Bedrock Converse 도구 호출(Sonnet 5.5), 도구 7종, AgentCore Memory, Guardrails"
+        meta="Bedrock Converse 도구 호출(Sonnet 5.6), 도구 7종, AgentCore Memory, Guardrails"
       />
 
       <div className="mx-auto w-full max-w-[1500px] px-6 py-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">

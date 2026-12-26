@@ -1,4 +1,4 @@
-# Phase 4 — Next.js 14 frontend
+# Phase 4 — Next.js 16 frontend
 
 Implements scenarios A/B/C UI (spec § 4) on App Router + Tailwind + Cytoscape.js.
 
@@ -27,7 +27,7 @@ web/
 ├── tailwind.config.ts
 ├── postcss.config.js
 ├── tsconfig.json
-└── package.json                # next 14.2, react 18.3, cytoscape 3.30
+└── package.json                # next 16.5, react 19.3, cytoscape 3.30
 ```
 
 ## Local dev

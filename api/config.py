@@ -43,11 +43,11 @@ class Settings(BaseSettings):
 
     # Models
     bedrock_chat_model_id: str = Field(
-        default="global.anthropic.claude-sonnet-5-5", alias="BEDROCK_CHAT_MODEL_ID",
+        default="global.anthropic.claude-sonnet-5-6", alias="BEDROCK_CHAT_MODEL_ID",
     )
     # Lite tier: the Bedrock KB RetrieveAndGenerate model (api/services/kb.py)
     # only. Chat and insights stay on the model above. Like every Claude id in
-    # this repo it is a global cross-region inference profile of the 5.5 line.
+    # this repo it is a global cross-region inference profile of the 5.x line.
     bedrock_chat_model_id_lite: str = Field(
         default="global.anthropic.claude-haiku-5-5", alias="BEDROCK_CHAT_MODEL_ID_LITE",
     )

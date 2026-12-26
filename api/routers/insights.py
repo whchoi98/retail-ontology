@@ -1,7 +1,7 @@
 """
 Scenario C — POST /api/insights (+ /api/insights/stream SSE variant).
 
-Bedrock Sonnet 5.5 reads aggregated Neptune trend / ingredient / category
+Bedrock Sonnet 5.6 reads aggregated Neptune trend / ingredient / category
 counts and produces a Korean MD-style insight + a chart_spec the frontend
 renders inline. The streaming variant emits per-phase events:
   phase  → neptune aggregation
@@ -99,12 +99,16 @@ def _bedrock_summarize(question: str, period_days: int, trends: List[Dict[str, A
             messages=[{"role": "user", "content": [{"text": user_msg}]}],
             **converse_params(s.bedrock_chat_model_id, max_tokens=4096, effort="low"),
         )
+        wrote = False
         for ev in resp.get("stream", []):
             if "contentBlockDelta" in ev:
                 delta = ev["contentBlockDelta"].get("delta", {})
                 txt = delta.get("text")
                 if txt:
+                    wrote = True
                     yield txt
+        if trends and not wrote:  # refusal, or max_tokens spent on thinking
+            raise RuntimeError("reply without a text block")
     except Exception as exc:  # noqa: BLE001
         logger.warning("bedrock insights summarize failed: %s", str(exc)[:200])
         # Deterministic fallback so the page still has narrative.
@@ -150,7 +154,7 @@ def insights_stream(req: InsightsRequest) -> StreamingResponse:
     def stream():
         yield _sse("phase", {"name": "neptune", "detail": "트렌드와 성분 연결 집계"})
         trends = _aggregate_trends()
-        yield _sse("phase", {"name": "bedrock", "detail": f"Sonnet 5.5 분석 ({len(trends)}개 트렌드)"})
+        yield _sse("phase", {"name": "bedrock", "detail": f"Sonnet 5.6 분석 ({len(trends)}개 트렌드)"})
 
         full_answer = ""
         for chunk in _bedrock_summarize(req.q, req.period_days, trends):

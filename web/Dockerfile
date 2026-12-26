@@ -1,4 +1,4 @@
-# Multi-stage build for Next.js 14 standalone output on ARM64 Fargate.
+# Multi-stage build for Next.js 16 standalone output on ARM64 Fargate.
 FROM --platform=linux/arm64 node:24-alpine AS deps
 WORKDIR /app
 COPY web/package.json web/package-lock.json* ./

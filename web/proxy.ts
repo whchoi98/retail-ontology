@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
 /**
- * Cache-Control middleware.
+ * Cache-Control proxy (Next.js 16 name of the former middleware.ts).
  *
  * Default Next.js sends `s-maxage=31536000, stale-while-revalidate` for
  * statically-rendered app-router pages. That makes browsers/CDN cache the
@@ -12,10 +12,10 @@ import type { NextRequest } from 'next/server';
  * encountered with the requested page" on chunk-fetch 404.
  *
  * We force `no-store` for everything except `/_next/static/*` (which is
- * content-addressed and safe to cache forever). Middleware runs on every
+ * content-addressed and safe to cache forever). The proxy runs on every
  * request, so this overrides whatever Next.js's renderer set.
  */
-export function middleware(req: NextRequest) {
+export function proxy(req: NextRequest) {
   const res = NextResponse.next();
   const path = req.nextUrl.pathname;
 

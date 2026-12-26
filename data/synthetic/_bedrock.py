@@ -2,8 +2,8 @@
 Shared Bedrock client + tool-use helper for synthetic data generation.
 
 Uses the Converse API with tool-use for structured output. Default model is
-the global cross-region inference profile for Claude Sonnet 5.5, called from
-Seoul (ap-northeast-2) per spec § 7. Sonnet 5.5 rejects forced toolChoice and
+the global cross-region inference profile for Claude Sonnet 5.6, called from
+Seoul (ap-northeast-2) per spec § 7. Sonnet 5.x rejects forced toolChoice and
 non-default temperature, so the tool is requested via the system prompt and
 sampling is left at the model default.
 
@@ -18,7 +18,7 @@ from typing import Any, Dict, Optional
 import boto3
 from botocore.config import Config
 
-DEFAULT_MODEL_ID = "global.anthropic.claude-sonnet-5-5"
+DEFAULT_MODEL_ID = "global.anthropic.claude-sonnet-5-6"
 DEFAULT_REGION = "ap-northeast-2"
 DEFAULT_MAX_TOKENS = 8192
 

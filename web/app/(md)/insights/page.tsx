@@ -22,7 +22,7 @@ const PERIODS = [7, 28, 90];
 // own name.
 const PHASE_LABEL: Record<string, string> = {
   neptune: 'Neptune 트렌드 집계',
-  bedrock: 'Sonnet 5.5 요약',
+  bedrock: 'Sonnet 5.6 요약',
 };
 
 export default function InsightsPage() {
@@ -117,7 +117,7 @@ export default function InsightsPage() {
       <PageHeader
         code="C"
         title="MD 인사이트"
-        meta="Neptune 트렌드별 연결 성분 집계, Sonnet 5.5 요약 스트리밍"
+        meta="Neptune 트렌드별 연결 성분 집계, Sonnet 5.6 요약 스트리밍"
       />
 
       <div className="mx-auto w-full max-w-[1500px] px-6 py-6 flex flex-col gap-5">

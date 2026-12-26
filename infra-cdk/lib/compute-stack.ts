@@ -180,7 +180,7 @@ export class ComputeStack extends Stack {
         `arn:aws:bedrock:${this.region}::foundation-model/cohere.embed-*`,
         `arn:aws:bedrock:${this.region}::foundation-model/cohere.rerank-*`,
         `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/*`,
-        // AWS-owned system profiles (e.g. global.anthropic.claude-sonnet-5-5)
+        // AWS-owned system profiles (e.g. global.anthropic.claude-sonnet-5-6)
         // have no account segment in their ARN.
         `arn:aws:bedrock:${this.region}::inference-profile/*`,
         // Cross-region / global inference profile backends — global.cohere.embed-v4
@@ -451,7 +451,7 @@ export class ComputeStack extends Stack {
         ),
         BEDROCK_RERANKER_INFERENCE_PROFILE_ARN:
           `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/cohere.rerank-v3`,
-        BEDROCK_CHAT_MODEL_ID: 'global.anthropic.claude-sonnet-5-5',
+        BEDROCK_CHAT_MODEL_ID: 'global.anthropic.claude-sonnet-5-6',
         BEDROCK_CHAT_MODEL_ID_LITE: 'global.anthropic.claude-haiku-5-5',
         RAW_DOCS_BUCKET: rawDocsBucket.bucketName,
         UPLOADS_BUCKET: uploadsBucket.bucketName,

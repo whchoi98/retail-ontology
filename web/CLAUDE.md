@@ -1,4 +1,4 @@
-# web/CLAUDE.md — Next.js 14 frontend
+# web/CLAUDE.md — Next.js 16 frontend
 
 ## Role
 

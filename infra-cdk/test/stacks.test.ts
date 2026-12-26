@@ -185,7 +185,7 @@ describe('CDK stack synthesis', () => {
       apiEnvHas({ Name: 'PUBLIC_DOMAIN', Value: customDomain });
       apiEnvHas({ Name: 'DEMO_PUBLIC_MODE', Value: 'true' });
       apiEnvHas({ Name: 'REQUIRE_ORIGIN_AUTH', Value: 'true' });
-      apiEnvHas({ Name: 'BEDROCK_CHAT_MODEL_ID', Value: 'global.anthropic.claude-sonnet-5-5' });
+      apiEnvHas({ Name: 'BEDROCK_CHAT_MODEL_ID', Value: 'global.anthropic.claude-sonnet-5-6' });
       apiEnvHas({ Name: 'BEDROCK_CHAT_MODEL_ID_LITE', Value: 'global.anthropic.claude-haiku-5-5' });
     });
 

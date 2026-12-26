@@ -111,7 +111,7 @@ export default function SafetyPage() {
       <PageHeader
         code="E"
         title="안전성 렌즈"
-        meta="Concern의 AVOIDS_INGREDIENT 성분 포함 여부로 분류, 질문의 프로필은 키워드로 찾고 없으면 Sonnet 5.5가 고름"
+        meta="Concern의 AVOIDS_INGREDIENT 성분 포함 여부로 분류, 질문의 프로필은 키워드로 찾고 없으면 Sonnet 5.6이 고름"
       />
 
       <div className="mx-auto w-full max-w-[1500px] px-6 py-6 flex flex-col gap-5">

@@ -7,18 +7,15 @@ const nextConfig = {
   // /api/auth/callback and /api/health-web for ALB tg-web health checks.
   reactStrictMode: true,
   poweredByHeader: false,
-  // No next/image usage — turn the /_next/image optimizer off. Next ≤15.5.27
-  // has unauthenticated RCE advisories in that endpoint (SVG/AVIF) with no
-  // 14.x backport, and the edge only exempts /_next/static/ from auth.
+  // No next/image usage — keep the /_next/image optimizer off. Next ≤15.5.27
+  // had unauthenticated RCE advisories in that endpoint (SVG/AVIF), and an
+  // unused endpoint is not worth exposing on the version we run now either.
   images: { unoptimized: true },
   experimental: {
     optimizePackageImports: ['cytoscape', 'react-cytoscapejs'],
   },
   // Type errors fail the build (same gate as CI `tsc --noEmit`). Response
   // shapes in lib/api-client.ts mirror the router Pydantic models.
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
 };
 
 export default nextConfig;

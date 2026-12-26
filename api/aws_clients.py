@@ -43,9 +43,9 @@ _NO_EFFORT_MODEL_MARKERS = ("claude-haiku-4-5", "claude-3")
 def converse_params(model_id: str, *, max_tokens: int, effort: str = "low") -> Dict[str, Any]:
     """Shared `inferenceConfig` / `additionalModelRequestFields` kwargs for Converse.
 
-    No temperature/top_p: Sonnet 5.5 rejects non-default sampling values
+    No temperature/top_p: Sonnet 5.x rejects non-default sampling values
     ("`temperature` is deprecated for this model"). Thinking runs adaptively
-    by default on 5.5, so `max_tokens` must leave room for it; `effort` is the
+    by default on 5.x, so `max_tokens` must leave room for it; `effort` is the
     depth control (`low` for single-shot generation/classification, `medium`
     for multi-step tool use).
     """

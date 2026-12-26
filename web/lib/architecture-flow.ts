@@ -185,7 +185,7 @@ function stateTone(state: string, steady: string[]): LiveTone {
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-/** `global.anthropic.claude-sonnet-5-5` reads `claude-sonnet-5-5` on a component. */
+/** `global.anthropic.claude-sonnet-5-6` reads `claude-sonnet-5-6` on a component. */
 function shortModel(id: string): string {
   return id.replace(/^(global|apac|us|eu)\./, '').replace(/^(anthropic|cohere|amazon)\./, '');
 }

@@ -4,7 +4,7 @@ Project memory for Claude Code. This file is auto-loaded into every session and 
 
 ## Project
 
-`ontology-retail` is a 30–60 minute proof-of-concept demo for a Korean Retail/CPG knowledge graph that powers thirteen wow scenarios (A–M) on AWS Bedrock + AgentCore + Neptune. It is a multi-runtime monorepo: Python FastAPI backend, Next.js 14 frontend, AWS CDK infrastructure, and a synthetic-data loader that doubles as a one-shot ECS task. A separate `/codegraph` meta page embeds a graphify-generated AST graph (LLM-zero build, communities labelled offline via Bedrock Sonnet — see [scripts/refresh_codegraph.sh](scripts/refresh_codegraph.sh)).
+`ontology-retail` is a 30–60 minute proof-of-concept demo for a Korean Retail/CPG knowledge graph that powers thirteen wow scenarios (A–M) on AWS Bedrock + AgentCore + Neptune. It is a multi-runtime monorepo: Python FastAPI backend, Next.js 16 frontend, AWS CDK infrastructure, and a synthetic-data loader that doubles as a one-shot ECS task. A separate `/codegraph` meta page embeds a graphify-generated AST graph (LLM-zero build, communities labelled offline via Bedrock Sonnet — see [scripts/refresh_codegraph.sh](scripts/refresh_codegraph.sh)).
 
 Custom domain: `https://retail-ontology.whchoi.net` (CloudFront + Lambda@Edge cookie auth → Cognito). Demo user: `demo / demo@whchoi.net`.
 
@@ -21,10 +21,10 @@ A search · B chat · C insights · D persona-match · E safety · F substitute 
 | Backend runtime | Python 3.12 on Fargate ARM64 |
 | Backend framework | FastAPI + Pydantic v2 + uvicorn |
 | Frontend runtime | Node.js 24 on Fargate ARM64 |
-| Frontend framework | Next.js 14.2.35 App Router (standalone output) + React 18 + Tailwind 3.4 with a replaced palette (graphite `ink`, one `accent`, `ok`/`warn`/`bad`), IBM Plex Sans KR + Mono |
+| Frontend framework | Next.js 16.5.3 App Router (standalone output) + React 19 + Tailwind 3.4 with a replaced palette (graphite `ink`, one `accent`, `ok`/`warn`/`bad`), IBM Plex Sans KR + Mono |
 | Graph DB | Amazon Neptune (openCypher endpoint) |
 | Search | OpenSearch Serverless (Nori BM25 + Cohere KNN, RRF fusion) |
-| Foundation models | Bedrock Sonnet 5.5 for chat/insights, Haiku 5.5 as the lite tier (Knowledge Base generation only), Cohere embed-v4 for vectors (no reranker in ap-northeast-2 — RRF order, reported as `ranked_by`) |
+| Foundation models | Bedrock Sonnet 5.6 for chat/insights, Haiku 5.5 as the lite tier (Knowledge Base generation only), Cohere embed-v4 for vectors (no reranker in ap-northeast-2 — RRF order, reported as `ranked_by`) |
 | Memory | AgentCore Memory (short-term session + long-term user namespaces) |
 | Sandbox | AgentCore Code Interpreter Firecracker microVM (matplotlib + NanumGothic); the wrapper is `api/services/code_interpreter.py` and no route calls it today |
 | Maps | react-simple-maps + d3-geo + Korean sido GeoJSON (KOSTAT 행정구역코드) |
@@ -43,7 +43,7 @@ ontology-retail/
 │   ├── middleware_auth.py Cognito JWT verification
 │   ├── aws_clients.py    boto3 client factories (cached)
 │   └── Dockerfile        Single image used as both API server and one-shot loader
-├── web/                  Next.js 14 App Router frontend
+├── web/                  Next.js 16 App Router frontend
 │   ├── app/              Routes for scenarios A–M + objects + ops + meta (schema, cq, metrics, rules, standards, validation) + /codegraph
 │   ├── components/       Sidebar, PageHeader, PersonaSwitch, GuidedTour, graph/ (CytoscapeView, SchemaGraph), map/
 │   └── lib/              api-client.ts (typed REST + SSE), http.ts + definitions-client.ts + ops-client.ts (JSON requests with typed failures), ontology-meta.ts (class/domain/relation registry), input-limits.ts, use-agent-chat.ts
@@ -119,9 +119,9 @@ python -m compileall -q api data scripts ontology   # AST validation (also a CI 
 
 ### Models
 
-- All chat and insights Bedrock Converse calls use Sonnet 5.5 (env var `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-5`). Do not silently downgrade them to the lite tier.
+- All chat and insights Bedrock Converse calls use Sonnet 5.6 (env var `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-6`). Do not silently downgrade them to the lite tier.
 - The lite tier is Haiku 5.5 (`BEDROCK_CHAT_MODEL_ID_LITE=global.anthropic.claude-haiku-5-5`), used only by `api/services/kb.py:rag_answer`, which passes the profile id as `modelArn` unwrapped. `tests/test_bedrock_contract.py` fails on any Claude model id other than these two (ADR-0017).
-- Build Converse kwargs with `api.aws_clients.converse_params(model_id, max_tokens=..., effort=...)`. Sonnet 5.5 returns `ValidationException` for a non-default `temperature`/`top_p` and for forced `toolChoice` (`tool`/`any`) — use `{"auto": {}}` plus a system-prompt instruction. Thinking is adaptive by default, so read content blocks by type (never `content[0]["text"]`) and size `max_tokens` for thinking. Effort: `medium` for the multi-step tool agent, `low` for single-shot generation/classification.
+- Build Converse kwargs with `api.aws_clients.converse_params(model_id, max_tokens=..., effort=...)`. Sonnet 5.x returns `ValidationException` for a non-default `temperature`/`top_p` and for forced `toolChoice` (`tool`/`any`) — use `{"auto": {}}` plus a system-prompt instruction. Thinking is adaptive by default, so read content blocks by type (never `content[0]["text"]`) and size `max_tokens` for thinking. Effort: `medium` for the multi-step tool agent, `low` for single-shot generation/classification.
 - Reranker: `BEDROCK_RERANKER_INFERENCE_PROFILE_ARN` points at `cohere.rerank-v3`, which does not exist in ap-northeast-2 (verified 2026-10-24: ResourceNotFound; Seoul offers only `cohere.embed-v4:0`). Search therefore always returns RRF order and says so in the response (`ranked_by: "rrf"`; the stream emits a `rerank` phase only when it ran). `cohere.rerank-v3-5:0` exists in ap-northeast-1 if cross-region reranking is wanted.
 - The deployed Knowledge Base rejects `Retrieve` and `RetrieveAndGenerate` with a generic `ValidationException` for every model (checked 2026-12-13: embedding model `cohere.embed-multilingual-v3`, no ingestion jobs). The agent's `kb_lookup` tool returns `status: error` to the model until that is repaired.
 

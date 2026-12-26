@@ -258,7 +258,7 @@ def converse_stream(
 
     for round_idx in range(8):  # max tool-use rounds
         yield {"type": "phase", "data": {
-            "name": "bedrock", "detail": f"Sonnet 5.5 추론 (round {round_idx + 1})",
+            "name": "bedrock", "detail": f"Sonnet 5.6 추론 (round {round_idx + 1})",
         }}
         # Multi-step tool use → effort "medium". The assistant message is
         # appended unchanged below so any reasoning blocks are passed back.
@@ -316,6 +316,10 @@ def converse_stream(
         b["text"] for m in history if m["role"] == "assistant"
         for b in m["content"] if "text" in b
     )
+    if not final_text.strip():
+        # A refusal, or max_tokens spent on thinking: there is no text block.
+        final_text = "모델이 답변을 만들지 못했습니다. 질문을 바꿔 다시 시도해 주세요."
+        yield {"type": "delta", "data": {"text": final_text}}
     yield {"type": "phase", "data": {"name": "guardrail-out", "detail": "응답 가드레일 검사"}}
     safe_out, _ = guardrails.apply(final_text, source="OUTPUT")
     memory.save_event(session_id, {"role": "assistant", "text": safe_out, "actor_id": actor_id})

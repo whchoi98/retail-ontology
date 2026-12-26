@@ -102,7 +102,7 @@ def extract_with_claude(text: str) -> Dict[str, Any]:
             "추출합니다. 결과는 반드시 save_extracted 도구 호출로만 반환하세요. "
             "모르는 필드는 누락하고, 추정하지 마세요."}],
         messages=[{"role": "user", "content": [{"text": text[:30000]}]}],
-        # Forced toolChoice ("tool"/"any") is rejected by Sonnet 5.5; "auto" +
+        # Forced toolChoice ("tool"/"any") is rejected by Sonnet 5.x; "auto" +
         # the system instruction above, with the no-tool case raised below.
         toolConfig={"tools": [EXTRACTION_TOOL], "toolChoice": {"auto": {}}},
         **converse_params(s.bedrock_chat_model_id, max_tokens=8192, effort="low"),

@@ -76,7 +76,7 @@ Response: `{ answer_ko: string, chart_spec: ChartSpec, drill_down_subgraph: Subg
 
 ### `POST /api/insights/stream` (Scenario C)
 
-Same input as `/api/insights`. Returns SSE with two phase events (`neptune`, `bedrock`), `delta` events for the Sonnet 5.5 token stream of `answer_ko`, and a `result` event with the full payload. The Code Interpreter is not called on this path.
+Same input as `/api/insights`. Returns SSE with two phase events (`neptune`, `bedrock`), `delta` events for the Sonnet 5.6 token stream of `answer_ko`, and a `result` event with the full payload. The Code Interpreter is not called on this path.
 
 ### `POST /api/persona-match` (Scenario D)
 

@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — Next.js 16.5.3, React 19.3 (2026-12-26)
+- Upgrade the web app from Next.js 14.2.35, which has critical advisories without a 14.x fix, and from React 18.3. The dynamic pages read `useParams()` instead of the `params` prop (a Promise in Next.js 16), and `web/middleware.ts` is now `web/proxy.ts` with the same matcher and Cache-Control headers.
+- `react-simple-maps` 3 does not support React 19, so it moves to 5.1. Version 5 takes one plain `style`; `KoreaMapView` switches the hover and pressed styles itself.
+- Remove the `lint` script: Next.js 16 has no `next lint`, and the repo has no ESLint config. `npm audit --omit=dev` goes from 3 findings to 0.
+
+### Changed — Sonnet 5.6 (2026-12-26)
+- Chat, insights, safety routing, PDF ingest, CQ suggestion, the data generators and the codegraph labeller use `global.anthropic.claude-sonnet-5-6` (config default, task definition, scripts). The request shape of [ADR-0014](docs/decisions/0014-sonnet-5-5-converse-request-shape.md) is unchanged: Sonnet 5.6 rejects the same parameters as Sonnet 5.5.
+- A reply without a text block no longer ends on an empty answer: the chat says the model gave no answer, and insights falls back to the deterministic recap.
+
 ### Added — Definitions on a read-only gateway, ontology rules, ops console (2026-12-15)
 - **One Python registry of the ontology** ([ADR-0019](docs/decisions/0019-definitions-on-a-read-only-gateway.md)): `ontology/registry.py` declares the 25 classes and 38 relationship types (Korean name, domain, record model, the record field each relationship comes from). `_CLASSES` and `_RELATIONS` in `api/routers/ontology.py` are read from it. `GET /api/ontology/properties` joins it with `data/schemas.py` and states, for each of the 196 record fields, whether the loader keeps it on the node, joins a list into one property, turns it into relationships or drops it. `/schema` has three tabs: the graph, 「클래스와 속성」 and 「관계」.
 - **Read-only Cypher gateway**: a query that was not written in this repository (a saved metric, a competency question, a rule) reaches Neptune only through `api/services/cypher_guard.py:run_readonly`. It refuses write clauses, `CALL`, `LOAD CSV`, `EXPLAIN` / `PROFILE` and `\u` escapes, also when a comment or backticks split the clause; it caps a result at 100 rows and 32 kB and makes one attempt (3 s connect, 20 s read). The API task role can write to Neptune because the loader shares the task definition, so this check is the only wall (SECURITY.md §5).
@@ -327,6 +336,15 @@ Sidebar version bumped from `v0.1` → `v0.2.0`.
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html)을 따릅니다.
 
 ## [Unreleased]
+
+### 변경 — Next.js 16.5.3, React 19.3 (2026-12-26)
+- 14.x 수정판이 없는 Critical 취약점이 있는 Next.js 14.2.35와 React 18.3에서 웹 앱을 업그레이드. 동적 페이지는 `params` prop(Next.js 16에서 Promise) 대신 `useParams()`를 읽고, `web/middleware.ts`는 matcher와 Cache-Control 헤더가 같은 `web/proxy.ts`로 변경.
+- `react-simple-maps` 3은 React 19를 지원하지 않아 5.1로 교체. 5는 단일 `style`만 받으므로 `KoreaMapView`가 hover와 pressed 스타일을 직접 전환.
+- `lint` script 제거: Next.js 16에는 `next lint`가 없고 저장소에 ESLint 설정도 없음. `npm audit --omit=dev`는 3건에서 0건으로 감소.
+
+### 변경 — Sonnet 5.6 (2026-12-26)
+- 채팅, 인사이트, 안전성 분류, PDF 인제스트, CQ 제안, 합성데이터 생성, codegraph 라벨러가 `global.anthropic.claude-sonnet-5-6`을 사용합니다(설정 기본값, 태스크 정의, 스크립트). 요청 형식은 [ADR-0014](docs/decisions/0014-sonnet-5-5-converse-request-shape.md)와 같습니다. Sonnet 5.6은 Sonnet 5.5와 같은 파라미터를 거부합니다.
+- 텍스트 블록이 없는 응답이 빈 답변으로 끝나지 않습니다. 채팅은 답변을 만들지 못했다고 알리고, 인사이트는 결정적 요약으로 대체합니다.
 
 ### 추가 — 읽기 전용 gateway 위의 정의 저장, 온톨로지 규칙, 운영 콘솔 (2026-12-15)
 - **온톨로지 Python 레지스트리 하나** ([ADR-0019](docs/decisions/0019-definitions-on-a-read-only-gateway.md)): `ontology/registry.py`가 클래스 25개와 관계 유형 38개를 선언합니다(한국어 이름, 도메인, 레코드 모델, 각 관계의 근거가 되는 레코드 필드). `api/routers/ontology.py`의 `_CLASSES`와 `_RELATIONS`는 이 파일에서 읽습니다. `GET /api/ontology/properties`는 레지스트리와 `data/schemas.py`를 필드 이름으로 연결해, 레코드 필드 196개마다 로더가 노드 속성으로 저장하는지, 목록을 속성 하나로 이어 저장하는지, 관계로만 저장하는지, 적재하지 않는지를 알려 줍니다. `/schema` 화면은 그래프, 「클래스와 속성」, 「관계」 탭 세 개로 구성했습니다.

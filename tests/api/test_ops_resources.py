@@ -241,7 +241,7 @@ def test_ai_group_is_configuration_not_a_read(aws) -> None:
     with patch.object(infra_status, "get_settings", return_value=settings):
         ai = infra_status.collect().ai
     s = get_settings()
-    assert ai.chat_model == s.bedrock_chat_model_id == "global.anthropic.claude-sonnet-5-5"
+    assert ai.chat_model == s.bedrock_chat_model_id == "global.anthropic.claude-sonnet-5-6"
     assert ai.lite_model == s.bedrock_chat_model_id_lite == "global.anthropic.claude-haiku-5-5"
     assert ai.embed_model == s.bedrock_embed_model_id
     assert ai.rerank_model == "cohere.rerank-v3"  # the profile name, not the ARN

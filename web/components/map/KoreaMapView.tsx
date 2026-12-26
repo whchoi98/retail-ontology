@@ -12,10 +12,12 @@
 // selection is a light outline. The legends below are the only place the
 // encodings are spelled out — pages render them instead of describing colours.
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import type { CSSProperties } from 'react';
 import {
   ComposableMap, Geographies, Geography, Marker as MapPoint, Line,
 } from 'react-simple-maps';
+import type { GeographyProps } from 'react-simple-maps';
 
 const GEO_URL = '/korea-provinces.json';
 
@@ -161,6 +163,29 @@ export function MarkerLegend({ types = MARKER_TYPES, cold = false }: { types?: r
   );
 }
 
+type GeographyStyles = Record<'default' | 'hover' | 'pressed', CSSProperties>;
+
+/** react-simple-maps 5 takes one plain `style`. This keeps the state switch v3
+ *  did internally: hover for the pointer and for keyboard focus, pressed while
+ *  the button is down. */
+function StatefulGeography({ styles, ...rest }: Omit<GeographyProps, 'ref' | 'style'> & { styles: GeographyStyles }) {
+  const [active, setActive] = useState(false);
+  const [pressed, setPressed] = useState(false);
+  const leave = () => { setActive(false); setPressed(false); };
+  return (
+    <Geography
+      {...rest}
+      onMouseEnter={() => setActive(true)}
+      onMouseLeave={leave}
+      onFocus={() => setActive(true)}
+      onBlur={leave}
+      onMouseDown={() => setPressed(true)}
+      onMouseUp={() => setPressed(false)}
+      style={styles[pressed ? 'pressed' : active ? 'hover' : 'default']}
+    />
+  );
+}
+
 export type KoreaMapViewProps = {
   markers?: Marker[];
   lanes?: Lane[];
@@ -217,11 +242,11 @@ export function KoreaMapView({
               const isSelected = selectedRegionCode === code;
               const base = fill ? fillFor(fill.value, fill.scale) : LAND;
               return (
-                <Geography
+                <StatefulGeography
                   key={geo.rsmKey}
                   geography={geo}
                   onClick={() => onRegionClick?.(code, String(geo.properties?.name ?? ''))}
-                  style={{
+                  styles={{
                     default: {
                       fill: base,
                       stroke: isSelected ? INK_50 : BORDER,
@@ -268,11 +293,7 @@ export function KoreaMapView({
               key={m.id}
               coordinates={m.coordinates}
               onClick={() => onMarkerClick?.(m.id)}
-              style={{
-                default: { cursor: onMarkerClick ? 'pointer' : 'default' },
-                hover: { cursor: onMarkerClick ? 'pointer' : 'default' },
-                pressed: {},
-              } as any}
+              style={{ cursor: onMarkerClick ? 'pointer' : 'default' }}
             >
               <title>{m.name}</title>
               {isOn && <circle r={MARKER_R[type] + 6} fill="none" stroke={INK_50} strokeWidth={2} />}

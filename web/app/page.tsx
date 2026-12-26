@@ -12,7 +12,7 @@ import {
 const SCENARIOS: { href: string; code: string; title: string; desc: string }[] = [
   { href: '/search',      code: 'A', title: '의미 검색',          desc: '한국어 문장으로 상품을 찾고 1-hop 관계 그래프로 확인' },
   { href: '/chat',        code: 'B', title: '대화형 에이전트',    desc: 'Guardrails를 적용한 대화, 에이전트가 도구 7개 중에서 골라 호출' },
-  { href: '/insights',    code: 'C', title: 'MD 인사이트',        desc: 'Neptune 트렌드 집계를 Sonnet 5.5 요약과 막대로 정리' },
+  { href: '/insights',    code: 'C', title: 'MD 인사이트',        desc: 'Neptune 트렌드 집계를 Sonnet 5.6 요약과 막대로 정리' },
   { href: '/match',       code: 'D', title: '페르소나 매칭',      desc: '페르소나의 관심사와 선호, 회피 성분으로 상품 추천' },
   { href: '/safety',      code: 'E', title: '안전성 렌즈',        desc: '임산부, 어린이 등 프로파일별 회피 성분 포함 상품 확인' },
   { href: '/substitute',  code: 'F', title: '대체재 추천',        desc: '같은 카테고리에서 성분과 관심사가 겹치는 다른 브랜드 상품' },

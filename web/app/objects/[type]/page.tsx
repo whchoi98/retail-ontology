@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { useParams } from 'next/navigation';
 import { PanelRightClose, PanelRightOpen, Search as SearchIcon } from 'lucide-react';
 
 import * as api from '@/lib/api-client';
@@ -23,7 +24,8 @@ function formatValue(v: unknown): string {
   return String(v);
 }
 
-export default function ObjectTypePage({ params }: { params: { type: string } }) {
+export default function ObjectTypePage() {
+  const params = useParams<{ type: string }>();
   // Class meta (name, description, domain) comes from lib/ontology-meta.ts, the
   // one registry the sidebar, the home page and the graph legend also read.
   const meta = classBySlug(params.type);

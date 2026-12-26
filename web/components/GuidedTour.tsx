@@ -30,7 +30,7 @@ const STEPS: Step[] = [
     href: '/',
     pitch: '한국 리테일·CPG 데이터를 하나의 지식 그래프로 연결한 데모입니다. 시나리오 13개를 차례로 소개합니다. 단계마다 "이 화면 열기"로 화면을 살펴본 뒤 가이드 버튼으로 돌아오면 됩니다.',
     try_it: '오른쪽 위에서 페르소나를 먼저 고르면 가격 비교, 이탈 위험과 등급 상승 지도, 커버리지, VIP 화면이 그 페르소나 기준으로 동작합니다.',
-    tech: 'Next.js, FastAPI, Bedrock Sonnet 5.5, AgentCore Memory, Neptune, OpenSearch Serverless',
+    tech: 'Next.js, FastAPI, Bedrock Sonnet 5.6, AgentCore Memory, Neptune, OpenSearch Serverless',
   },
   {
     badge: 'A',
@@ -52,7 +52,7 @@ const STEPS: Step[] = [
     badge: 'C',
     ko: 'MD 인사이트',
     href: '/insights',
-    pitch: 'Neptune에서 트렌드와 연결된 성분을 집계하고 Sonnet 5.5가 MD 관점의 요약을 스트리밍합니다. 집계 결과는 트렌드별 연결 성분 수 막대로 함께 보여 줍니다.',
+    pitch: 'Neptune에서 트렌드와 연결된 성분을 집계하고 Sonnet 5.6이 MD 관점의 요약을 스트리밍합니다. 집계 결과는 트렌드별 연결 성분 수 막대로 함께 보여 줍니다.',
     try_it: '예시 질문을 누르면 진행 단계와 요약이 차례로 표시되고 막대가 이어서 나타납니다. 요약이 길면 중단 버튼으로 멈출 수 있습니다.',
     tech: 'Neptune openCypher 집계, Bedrock Converse Stream',
   },
@@ -70,7 +70,7 @@ const STEPS: Step[] = [
     href: '/safety',
     pitch: '임산부, 어린이, 글루텐프리 같은 안전 프로파일을 기준으로 회피 성분(AVOIDS_INGREDIENT)이 들어 있는 상품을 가려냅니다.',
     try_it: '프로파일을 고르거나 "임산부가 피해야 할 성분"처럼 문장으로 물어보면 위반 성분이 있는 상품과 안전한 상품이 나뉘어 표시됩니다.',
-    tech: 'Neptune AVOIDS_INGREDIENT 경로, 키워드 매칭 후 Sonnet 5.5 프로파일 분류',
+    tech: 'Neptune AVOIDS_INGREDIENT 경로, 키워드 매칭 후 Sonnet 5.6 프로파일 분류',
   },
   {
     badge: 'F',
