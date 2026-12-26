@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Trigger Bedrock Knowledge Base ingestion job for the raw-docs S3 data source.
 # Run after uploading reference docs (product catalogs, brand manuals, etc.) to:
-#   s3://ontology-retail-dev-raw-docs-061525506239/
+#   s3://ontology-retail-dev-raw-docs-<account-id>/
 #
 # Usage:
 #   bash scripts/sync_kb_datasource.sh

@@ -455,7 +455,7 @@ Nodes (9): ADR-0006: Coexistence of Spine and Narrative Persona ID Schemes, Alte
 
 ### Community 67 - "Community 67"
 Cohesion: 0.2
-Nodes (9): Adjacent failure modes (look-alike), code:block1 ($ docker push 061525506239.dkr.ecr.ap-northeast-2.amazonaws.), code:bash (aws ecr get-login-password --region ap-northeast-2 \), code:bash (docker push 061525506239.dkr.ecr.ap-northeast-2.amazonaws.co), code:bash (ecr-login() {), Fix, Runbook: ECR Auth Token Refresh, See also (+1 more)
+Nodes (9): Adjacent failure modes (look-alike), code:block1 ($ docker push 123456789012.dkr.ecr.ap-northeast-2.amazonaws.), code:bash (aws ecr get-login-password --region ap-northeast-2 \), code:bash (docker push 123456789012.dkr.ecr.ap-northeast-2.amazonaws.co), code:bash (ecr-login() {), Fix, Runbook: ECR Auth Token Refresh, See also (+1 more)
 
 ### Community 68 - "Community 68"
 Cohesion: 0.2

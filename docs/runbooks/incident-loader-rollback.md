@@ -56,7 +56,7 @@ For 95% of incidents, Strategy A or B is enough.
 If the synthetic-data S3 bucket has versioning on (it does, per `infra-cdk/lib/data-stack.ts`):
 
 ```bash
-BUCKET=ontology-retail-dev-synthetic-data-061525506239
+BUCKET=ontology-retail-dev-synthetic-data-$(aws sts get-caller-identity --query Account --output text)
 
 # List versions of e.g. members.json — pick a version older than the bad load
 aws s3api list-object-versions \

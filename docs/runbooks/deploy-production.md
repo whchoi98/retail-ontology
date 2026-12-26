@@ -1,6 +1,6 @@
 # Runbook: Production Deploy (api / web)
 
-**When to use**: shipping a code change to the deployed environment (account `061525506239`, region `ap-northeast-2`, cluster `ontology-retail-dev-cluster`).
+**When to use**: shipping a code change to the deployed environment (account `$AWS_ACCOUNT_ID` from step 1, region `ap-northeast-2`, cluster `ontology-retail-dev-cluster`).
 
 **Pre-conditions**:
 - All code merged to `main` and pushed.

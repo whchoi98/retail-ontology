@@ -24,8 +24,9 @@ python3 -m data.synthetic.reviews         # if changed: reviews.ndjson
 ## 2. Sync to S3
 
 ```bash
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 aws s3 sync data/output/ \
-  s3://ontology-retail-dev-synthetic-data-061525506239/data/output/ \
+  s3://ontology-retail-dev-synthetic-data-$ACCOUNT_ID/data/output/ \
   --region ap-northeast-2 \
   --exclude "*" \
   --include "members.json" \

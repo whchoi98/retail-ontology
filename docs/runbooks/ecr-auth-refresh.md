@@ -5,7 +5,7 @@
 **Symptom**:
 
 ```
-$ docker push 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-retail-dev-api:abc123
+$ docker push 123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-retail-dev-api:abc123
 8298bbf736c7: Waiting
 6a7ea9d7f58d: Waiting
 denied: Your authorization token has expired. Reauthenticate and try again.
@@ -18,8 +18,9 @@ ECR tokens last 12 hours. The `docker login` Helper does not auto-refresh.
 ## Fix
 
 ```bash
+export AWS_ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 aws ecr get-login-password --region ap-northeast-2 \
-  | docker login --username AWS --password-stdin 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com
+  | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.ap-northeast-2.amazonaws.com
 ```
 
 Expected output ends with `Login Succeeded`.
@@ -27,8 +28,8 @@ Expected output ends with `Login Succeeded`.
 Then re-run the push:
 
 ```bash
-docker push 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-retail-dev-api:$TAG
-docker push 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-retail-dev-api:latest
+docker push $AWS_ACCOUNT_ID.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-retail-dev-api:$TAG
+docker push $AWS_ACCOUNT_ID.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-retail-dev-api:latest
 ```
 
 **Layers already pushed are skipped** (you'll see `Layer already exists`), so re-running after expiry is fast and safe.
