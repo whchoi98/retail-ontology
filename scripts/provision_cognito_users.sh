@@ -72,7 +72,8 @@ done
 echo
 # Never echo the password. Operator already entered it; recall via the
 # secure entry method or rotate via cognito-idp admin-set-user-password.
-echo "Hosted UI: https://${PROJECT}-${ENV_NAME}-061525506239.auth.${REGION}.amazoncognito.com/oauth2/authorize"
+ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+echo "Hosted UI: https://${PROJECT}-${ENV_NAME}-${ACCOUNT_ID}.auth.${REGION}.amazoncognito.com/oauth2/authorize"
 echo
 echo "To enforce auth on the API after users sign in once:"
 echo "  aws ecs update-service --cluster ${PROJECT}-${ENV_NAME}-cluster \\"

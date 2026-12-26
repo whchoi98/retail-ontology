@@ -16104,13 +16104,13 @@
       "community_name": "ECR 인증 토큰 갱신 런북"
     },
     {
-      "label": "code:block1 ($ docker push 061525506239.dkr.ecr.ap-northeast-2.amazonaws.)",
+      "label": "code:block1 ($ docker push 123456789012.dkr.ecr.ap-northeast-2.amazonaws.)",
       "file_type": "document",
       "source_file": "docs/runbooks/ecr-auth-refresh.md",
       "source_location": "L7",
       "id": "runbooks_ecr_auth_refresh_codeblock_1",
       "community": 67,
-      "norm_label": "code:block1 ($ docker push 061525506239.dkr.ecr.ap-northeast-2.amazonaws.)",
+      "norm_label": "code:block1 ($ docker push 123456789012.dkr.ecr.ap-northeast-2.amazonaws.)",
       "community_name": "ECR 인증 토큰 갱신 런북"
     },
     {
@@ -16134,13 +16134,13 @@
       "community_name": "ECR 인증 토큰 갱신 런북"
     },
     {
-      "label": "code:bash (docker push 061525506239.dkr.ecr.ap-northeast-2.amazonaws.co)",
+      "label": "code:bash (docker push 123456789012.dkr.ecr.ap-northeast-2.amazonaws.co)",
       "file_type": "document",
       "source_file": "docs/runbooks/ecr-auth-refresh.md",
       "source_location": "L29",
       "id": "runbooks_ecr_auth_refresh_codeblock_3",
       "community": 67,
-      "norm_label": "code:bash (docker push 061525506239.dkr.ecr.ap-northeast-2.amazonaws.co)",
+      "norm_label": "code:bash (docker push 123456789012.dkr.ecr.ap-northeast-2.amazonaws.co)",
       "community_name": "ECR 인증 토큰 갱신 런북"
     },
     {
@@ -16254,13 +16254,13 @@
       "community_name": "로더 장애 롤백 런북"
     },
     {
-      "label": "code:bash (BUCKET=ontology-retail-dev-synthetic-data-061525506239)",
+      "label": "code:bash (BUCKET=ontology-retail-dev-synthetic-data-123456789012)",
       "file_type": "document",
       "source_file": "docs/runbooks/incident-loader-rollback.md",
       "source_location": "L58",
       "id": "runbooks_incident_loader_rollback_codeblock_3",
       "community": 29,
-      "norm_label": "code:bash (bucket=ontology-retail-dev-synthetic-data-061525506239)",
+      "norm_label": "code:bash (bucket=ontology-retail-dev-synthetic-data-123456789012)",
       "community_name": "로더 장애 롤백 런북"
     },
     {

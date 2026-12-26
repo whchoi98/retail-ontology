@@ -1,14 +1,14 @@
 {
-  "availability-zones:account=061525506239:region=ap-northeast-2": [
+  "availability-zones:account=000000000000:region=ap-northeast-2": [
     "ap-northeast-2a",
     "ap-northeast-2b",
     "ap-northeast-2c",
     "ap-northeast-2d"
   ],
-  "vpc-provider:account=061525506239:filter.vpc-id=vpc-0dfa5610180dfa628:region=ap-northeast-2:returnAsymmetricSubnets=true": {
+  "vpc-provider:account=000000000000:filter.vpc-id=vpc-0dfa5610180dfa628:region=ap-northeast-2:returnAsymmetricSubnets=true": {
     "vpcId": "vpc-0dfa5610180dfa628",
     "vpcCidrBlock": "10.100.0.0/16",
-    "ownerAccountId": "061525506239",
+    "ownerAccountId": "000000000000",
     "availabilityZones": [],
     "subnetGroups": [
       {
@@ -16,16 +16,16 @@
         "type": "Public",
         "subnets": [
           {
-            "subnetId": "subnet-08486a1e618b1991e",
+            "subnetId": "subnet-00000000000000001",
             "cidr": "10.100.0.0/24",
             "availabilityZone": "ap-northeast-2a",
-            "routeTableId": "rtb-01d918b95384379e7"
+            "routeTableId": "rtb-00000000000000002"
           },
           {
-            "subnetId": "subnet-0c161777c4031c320",
+            "subnetId": "subnet-00000000000000003",
             "cidr": "10.100.1.0/24",
             "availabilityZone": "ap-northeast-2b",
-            "routeTableId": "rtb-032d073e28d5a0afd"
+            "routeTableId": "rtb-00000000000000004"
           }
         ]
       },
@@ -34,16 +34,16 @@
         "type": "Private",
         "subnets": [
           {
-            "subnetId": "subnet-07b1e65682847dce9",
+            "subnetId": "subnet-00000000000000005",
             "cidr": "10.100.16.0/20",
             "availabilityZone": "ap-northeast-2a",
-            "routeTableId": "rtb-0cc7d19bb484c49ef"
+            "routeTableId": "rtb-00000000000000006"
           },
           {
-            "subnetId": "subnet-095297380cd45e1eb",
+            "subnetId": "subnet-00000000000000007",
             "cidr": "10.100.32.0/20",
             "availabilityZone": "ap-northeast-2b",
-            "routeTableId": "rtb-021c674ad5e43276f"
+            "routeTableId": "rtb-00000000000000008"
           }
         ]
       },
@@ -52,16 +52,16 @@
         "type": "Isolated",
         "subnets": [
           {
-            "subnetId": "subnet-022000a208af56aae",
+            "subnetId": "subnet-00000000000000009",
             "cidr": "10.100.48.0/23",
             "availabilityZone": "ap-northeast-2a",
-            "routeTableId": "rtb-0191d0df77e669c5c"
+            "routeTableId": "rtb-0000000000000000a"
           },
           {
-            "subnetId": "subnet-01b8fb3c462210113",
+            "subnetId": "subnet-0000000000000000b",
             "cidr": "10.100.50.0/23",
             "availabilityZone": "ap-northeast-2b",
-            "routeTableId": "rtb-0d89b6f64cf3139c2"
+            "routeTableId": "rtb-0000000000000000c"
           }
         ]
       }

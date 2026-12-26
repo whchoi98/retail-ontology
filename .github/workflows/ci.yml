@@ -65,6 +65,12 @@ jobs:
       - name: npm ci
         working-directory: infra-cdk
         run: npm ci
+      # No AWS credentials in CI: seed the context cache with the VPC + AZ
+      # lookup results for the dummy account so Vpc.fromLookup (cdk.json
+      # importVpcId) synthesizes exactly as it does for a real deploy.
+      - name: seed lookup context (dummy account)
+        working-directory: infra-cdk
+        run: cp test/ci.context.json cdk.context.json
       - name: cdk synth
         working-directory: infra-cdk
         env:
